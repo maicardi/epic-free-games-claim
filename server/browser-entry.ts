@@ -129,4 +129,23 @@ async function gogConfirm(expected:any){
  if(!actual||actual.id!==expected.id||actual.end!==expected.end||actual.title!==expected.title)return false;
  return (await gogStatus()).claimed===true;
 }
-(globalThis as any).GameClaimer={epicState,epicGet,epicCheckout,steamSearch,steamOwned,steamClaim,steamLogin,gogDiscover,gogClaim,gogConfirm};
+async function sessionState(store:string){
+ if(gate(document))return {state:'manual',detail:'Verifica di sicurezza richiesta'};
+ if(store==='epic'){
+  if(location.origin!==EPIC){if((location.hostname==='epicgames.com'||location.hostname.endsWith('.epicgames.com'))&&/\/login|\/auth\/|\/id\//i.test(location.pathname))return {state:'login',detail:'Autenticazione richiesta'};return {state:'unknown',detail:'Apri lo store Epic dopo il login'}}
+  const value=document.querySelector('egs-navigation')?.getAttribute('isloggedin');
+  return value==='true'?{state:'connected',detail:'Sessione verificata'}:value==='false'?{state:'login',detail:'Autenticazione richiesta'}:{state:'unknown',detail:'Sessione Epic non verificabile'};
+ }
+ if(store==='steam'){
+  if(location.origin!==STEAM)return {state:'unknown',detail:'Apri lo store Steam dopo il login'};
+  const v=steamLogin();return v===true?{state:'connected',detail:'Sessione verificata'}:v===false?{state:'login',detail:'Autenticazione richiesta'}:{state:'unknown',detail:'Sessione Steam non verificabile'};
+ }
+ if(store==='gog'){
+  if(location.origin!==GOG)return {state:'unknown',detail:'Apri lo store GOG dopo il login'};
+  const v=await gogStatus();if(v.login===true)return {state:'connected',detail:'Sessione verificata'};if(v.login===false)return {state:'login',detail:'Autenticazione richiesta'};
+  // When there is no giveaway, check the account's owned-games endpoint instead.
+  try{const r=await fetch('https://www.gog.com/user/data/games',{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(6000)});if(r.status===401||r.status===403)return {state:'login',detail:'Autenticazione richiesta'};if(r.ok&&!r.redirected&&Array.isArray((await r.json())?.owned))return {state:'connected',detail:'Sessione verificata'}}catch{}
+ }
+ return {state:'unknown',detail:'Sessione non verificabile'};
+}
+(globalThis as any).GameClaimer={sessionState,epicState,epicGet,epicCheckout,steamSearch,steamOwned,steamClaim,steamLogin,gogDiscover,gogClaim,gogConfirm};

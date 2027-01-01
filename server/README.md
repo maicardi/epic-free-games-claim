@@ -1,4 +1,4 @@
-# Game Auto Claimer — server edition 0.2.1
+# Game Auto Claimer — server edition 0.2.2
 
 Independent GPL-3.0 server edition of the original project, not the original extension. The original source remains unchanged.
 
@@ -24,3 +24,6 @@ Epic, Steam and GOG adapters reuse upstream code (see upstream/README.md). Enabl
 
 ## 0.2.1
 Close Chromium via the loopback DevTools Browser.close command before terminating display processes; allow up to ten seconds for normal exit before signal fallback. Manual and automatic sessions share the same persistent profile and loopback-only debug configuration. Scans are deferred while manual browser sessions are open. Existing profile data is retained. Steam authentication persistence requires live validation; no cookie export or password handling is added.
+
+## 0.2.2
+Dashboard redesign with responsive aligned store table, light/dark theme, and separate persistent session verification timestamps. Opening the dashboard only reads SQLite; no browser is launched. Verify explicitly per store or close a manual session from the dashboard to inspect the existing browser before shutdown. Epic public offer discovery alone cannot verify authentication. Session state is last observed, not a live guarantee. The previous store-health session results are migrated where available.

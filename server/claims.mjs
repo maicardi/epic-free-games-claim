@@ -10,6 +10,13 @@ async function invoke(page,name,...args){let timer;try{return await Promise.race
 async function poll(fn,done,ms=20000){const end=Date.now()+ms;let v;do{try{v=await fn();if(done(v))return v}catch{}await delay(1000)}while(Date.now()<end);return v}
 const finishKinds=new Set(['owned','login','manual','not-free']);
 const convert=s=>result(s?.kind||'unknown',s?.detail||'Risultato non verificato');
+export async function verifySession(page,store,navigate=false){
+ const homes={epic:'https://store.epicgames.com/en-US/',steam:'https://store.steampowered.com/',gog:GOG_HOME};
+ if(!Object.hasOwn(homes,store))return {state:'unknown',detail:'Store non supportato'};
+ if(navigate)await nav(page,homes[store]);
+ const v=await poll(()=>invoke(page,'sessionState',store),v=>v&&v.state!=='unknown',navigate?18000:4000);
+ return v??{state:'unknown',detail:'Sessione non verificabile'};
+}
 export async function discoverStore(page,store){
  if(store==='steam'){await nav(page,STEAM_SEARCH);const v=await poll(()=>invoke(page,'steamSearch'),v=>!!v,20000);if(!v)throw Error('Ricerca Steam non verificata');return v}
  if(store==='gog'){await nav(page,GOG_HOME);return invoke(page,'gogDiscover')}

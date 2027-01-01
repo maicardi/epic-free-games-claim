@@ -3,7 +3,7 @@ import {defaults,settings,publicSettings,offerMessage,sendTelegram} from './tele
 import {spawn} from 'node:child_process';
 import {mkdirSync,readFileSync,rmSync} from 'node:fs';
 import {chromium} from 'playwright-core';
-import {preparePage,discoverStore,claimers} from './claims.mjs';
+import {preparePage,discoverStore,claimers,verifySession} from './claims.mjs';
 import {STORE_NAMES,STORE_DEFAULTS,claimSettings,offerKey,confirmedMessage} from './claims-policy.mjs';
 import {resolve,extname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -34,6 +34,9 @@ async function readJson(req){let body='';for await(const chunk of req){body+=chu
 db.exec("CREATE TABLE IF NOT EXISTS store_offers(store TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,end TEXT,url TEXT,photo TEXT,PRIMARY KEY(store,id));CREATE TABLE IF NOT EXISTS claim_states(store TEXT NOT NULL,offer_id TEXT NOT NULL,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(store,offer_id));CREATE TABLE IF NOT EXISTS store_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
 if(get('offersMigrated','0')==='0'){db.exec("INSERT OR IGNORE INTO store_offers(store,id,title,end) SELECT 'epic',id,title,end FROM offers");set('offersMigrated','1')}
 const configuration=()=>claimSettings(JSON.parse(get('claimSettings','{}')),STORE_DEFAULTS);
+db.exec("CREATE TABLE IF NOT EXISTS session_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
+db.exec("INSERT OR IGNORE INTO session_health SELECT store,state,detail,updated_at FROM store_health WHERE state IN ('connected','login','manual')");
+function setSession(store,state,detail){db.prepare('INSERT OR REPLACE INTO session_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString())}
 let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa',browserProfile=null,browserProcess=null;
 function exited(p){return !p?.pid||p.exitCode!==null||p.signalCode!==null}
 async function waitExit(p,ms){if(exited(p))return true;return new Promise(resolve=>{let timer;const done=ok=>{clearTimeout(timer);p.removeListener('exit',onExit);resolve(ok)};const onExit=()=>done(true);p.once('exit',onExit);timer=setTimeout(()=>done(false),ms);if(exited(p))done(true)})}
@@ -74,18 +77,25 @@ async function start(store,auto=false){
  log('remote','Opened '+store+' ('+(auto?'automatic':'manual')+')');
  }catch(e){await stop();throw e}finally{starting=false}
 }
+async function connectProfile(store){
+ const path=data+'/profiles/'+store+'/DevToolsActivePort';let port=null;
+ for(let i=0;i<30&&remote===store&&!shuttingDown;i++){
+  try{const first=readFileSync(path,'utf8').split('\n')[0];if(/^\d+$/.test(first)&&Number(first)>0&&Number(first)<=65535){port=Number(first);break}}catch{}
+  await delay(500);
+ }
+ if(!port)throw Error('Chromium non disponibile');
+ return chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:10000});
+}
+async function inspectSession(page,store,navigate=false){
+ const r=await verifySession(page,store,navigate);
+ setSession(store,r.state,r.detail);return r;
+}
 async function withStoreBrowser(store,work){
  if(remote||starting||stopping||shuttingDown)throw Error('Browser occupato da una sessione manuale');
  automation=true;let browser;
  try{
   await start(store,true);
-  const path=data+'/profiles/'+store+'/DevToolsActivePort';
-  let port=null;for(let i=0;i<60&&remote===store&&!shuttingDown;i++){
-   try{const first=readFileSync(path,'utf8').split('\n')[0];if(/^\d+$/.test(first)&&Number(first)>0&&Number(first)<=65535){port=Number(first);break}}catch{}
-   await delay(500);
-  }
-  if(!port)throw Error('Chromium non disponibile per il riscatto');
-  browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:10000});
+  browser=await connectProfile(store);
   const context=browser.contexts()[0];if(!context)throw Error('Profilo browser non disponibile');
   const page=context.pages()[0]||await context.newPage();await preparePage(page);
   return await work(page);
@@ -96,6 +106,7 @@ async function withStoreBrowser(store,work){
  }
 }
 function setHealth(store,state,detail){
+ if(['connected','login','manual'].includes(state))setSession(store,state,detail);
  db.prepare('INSERT OR REPLACE INTO store_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString());
 }
 function noticeIssue(store,state,detail){
@@ -154,7 +165,7 @@ async function scan(doClaims=true){
      const offers=saveOffers(store,await epicDiscovery());
      if(doClaims&&config[store].auto&&offers.length){
       if(remote||stopping||starting){setHealth(store,'deferred','Browser occupato: chiudere la sessione manuale');continue}
-      await withStoreBrowser(store,page=>runClaims(page,store,offers));
+      await withStoreBrowser(store,async page=>{const r=await inspectSession(page,store,true);if(r.state==='connected')await runClaims(page,store,offers);else if(['login','manual'].includes(r.state))noticeIssue(store,r.state,r.detail)});
      }
     }else{
      if(remote||stopping||starting){setHealth(store,'deferred','Browser occupato: chiudere la sessione manuale');continue}
@@ -162,8 +173,8 @@ async function scan(doClaims=true){
       const found=await discoverStore(page,store),offers=saveOffers(store,found.offers);
       if(found.login===true)setHealth(store,'connected','Sessione verificata');
       else if(found.login===false){setHealth(store,'login','Autenticazione richiesta');noticeIssue(store,'login','Autenticazione richiesta');return}
-      else setHealth(store,'unknown','Sessione non verificata');
-      if(doClaims&&config[store].auto&&offers.length)await runClaims(page,store,offers);
+      else {setHealth(store,'unknown','Sessione non verificata');await inspectSession(page,store,false)}
+      if(doClaims&&config[store].auto&&offers.length&&db.prepare('SELECT state FROM session_health WHERE store=?').get(store)?.state==='connected')await runClaims(page,store,offers);
      });
     }
    }catch(e){const detail=String(e?.message||'Errore store').replace(/https?:\/\/\S+/g,'[URL]').slice(0,180);setHealth(store,'error',detail);noticeIssue(store,'error',detail);log('error',STORE_NAMES[store]+': '+detail)}
@@ -171,7 +182,7 @@ async function scan(doClaims=true){
   }
  }finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';void flushNotifications()}
 }
-const status=()=>({version:'0.2.1',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.2',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)void scan()},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
@@ -190,7 +201,23 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/scan'){if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima del controllo'},409);void scan(u.searchParams.get('claim')==='1');return json(res,{ok:true})}
  if(u.pathname==='/api/frequency'){set('frequency',normalizeFrequency(u.searchParams.get('hours')));return json(res,{ok:true})}
  if(u.pathname==='/api/remote/start'){if(busy||automation)return json(res,{error:'Controllo in corso'},409);const s=u.searchParams.get('store');if(!Object.hasOwn(stores,s))return json(res,{error:'Unknown store'},400);await start(s);return json(res,{ok:true})}
- if(u.pathname==='/api/remote/stop'){if(automation)return json(res,{error:'Riscatto automatico in corso'},409);await stop();return json(res,{ok:true})}
+ if(u.pathname==='/api/session/check'){
+ const store=u.searchParams.get('store');if(!Object.hasOwn(STORE_NAMES,store))return json(res,{error:'Store non supportato'},400);
+ if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima della verifica'},409);
+ busy=true;stage='Verifica sessione '+STORE_NAMES[store];
+ try{await withStoreBrowser(store,page=>inspectSession(page,store,true));return json(res,{ok:true})}finally{busy=false;stage='Verifica completata'}
+ }
+ if(u.pathname==='/api/remote/stop'){
+ if(automation||busy||starting)return json(res,{error:'Operazione in corso'},409);
+ const store=remote;busy=true;let browser;
+ try{
+ if(store&&Object.hasOwn(STORE_NAMES,store)){
+ stage='Verifica sessione '+STORE_NAMES[store];
+ try{browser=await connectProfile(store);const pages=browser.contexts()[0]?.pages()??[];const page=pages.find(p=>{try{return new URL(p.url()).origin===new URL(stores[store]).origin}catch{return false}})||pages[0];if(page){await preparePage(page);await inspectSession(page,store,false)}}catch{setSession(store,'unknown','Sessione non verificabile prima della chiusura')}
+ }
+ }finally{await stop();if(browser)await browser.close().catch(()=>{});busy=false;stage='Browser chiuso'}
+ return json(res,{ok:true})
+ }
  return json(res,{error:'Not found'},404);
  }
  if(req.method!=='GET')return json(res,{error:'Method not allowed'},405);
