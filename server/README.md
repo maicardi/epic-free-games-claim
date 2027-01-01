@@ -1,4 +1,4 @@
-# Game Auto Claimer — server edition 0.1.0
+# Game Auto Claimer — server edition 0.1.1
 
 Independent GPL-3.0 server edition of the original project, not the original extension. The original source remains unchanged.
 
@@ -9,3 +9,6 @@ From server/ create .env with ADMIN_PASSWORD (at least 16 random characters, kee
 
 ## Tests
 Node 22: npm test from server/. CI builds the image. No automatic redemption until adapters and real-account integration tests are implemented.
+
+## 0.1.1
+Install Debian chromium-sandbox explicitly, initialize X11 socket directory as root, log child process errors, and use an absolute noVNC WebSocket path. Host sandbox compatibility still requires runtime verification.

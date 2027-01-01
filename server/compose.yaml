@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: ghcr.io/maicardi/game-auto-claimer:0.1.0
+    image: ghcr.io/maicardi/game-auto-claimer:0.1.1
     restart: unless-stopped
     ports:
       - "127.0.0.1:18083:8080"

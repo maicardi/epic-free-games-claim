@@ -16,7 +16,7 @@ const set=(k,v)=>db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k
 const log=(k,m)=>db.prepare('INSERT INTO events(at,kind,message) VALUES(?,?,?)').run(new Date().toISOString(),k,m);
 let children=[],remote=null,busy=false;
 function stop(){for(const p of children.reverse())p.kill('SIGTERM');children=[];remote=null;}
-function launch(bin,args){const p=spawn(bin,args,{stdio:'ignore'});children.push(p);p.on('error',()=>{log('error',bin+' unavailable');stop()});p.on('exit',()=>{if(children.includes(p)){log('remote',bin+' exited');stop()}});return p;}
+function launch(bin,args){const p=spawn(bin,args,{stdio:['ignore','inherit','inherit']});children.push(p);p.on('error',err=>{console.error(bin,err);log('error',bin+': '+err.message);stop()});p.on('exit',(code,signal)=>{if(children.includes(p)){const message=bin+' exited: code='+code+' signal='+signal;console.error(message);log('error',message);stop()}});return p;}
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function start(store){
  if(remote)throw Error('Close the existing remote session first');
@@ -38,7 +38,7 @@ async function scan(){
  log('scan','Epic: '+offers.length+' active free offers (list only)');
  }catch(e){log('error','Epic scan: '+e.message)}finally{set('lastScan',Date.now());busy=false}
 }
-const status=()=>({version:'0.1.0',stores:Object.keys(stores),remote,busy,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),offers:db.prepare('SELECT * FROM offers').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.1.1',stores:Object.keys(stores),remote,busy,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),offers:db.prepare('SELECT * FROM offers').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)void scan()},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
 function sameOrigin(req){try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}}
