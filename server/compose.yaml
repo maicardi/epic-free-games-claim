@@ -3,7 +3,11 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: ghcr.io/maicardi/game-auto-claimer:0.1.1
+    image: ghcr.io/maicardi/game-auto-claimer:0.1.2
+    hostname: game-auto-claimer
+    stop_grace_period: 30s
+    security_opt:
+      - seccomp=./seccomp_profile.json
     restart: unless-stopped
     ports:
       - "127.0.0.1:18083:8080"

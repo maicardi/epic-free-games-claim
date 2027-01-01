@@ -14,12 +14,15 @@ db.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);CR
 const get=(k,d)=>db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value??d;
 const set=(k,v)=>db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k,String(v));
 const log=(k,m)=>db.prepare('INSERT INTO events(at,kind,message) VALUES(?,?,?)').run(new Date().toISOString(),k,m);
-let children=[],remote=null,busy=false;
-function stop(){for(const p of children.reverse())p.kill('SIGTERM');children=[];remote=null;}
+let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false;
+async function terminate(p){if(p.exitCode!==null||p.signalCode!==null||!p.pid)return;await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);p.removeListener('exit',done);resolve()};p.once('exit',done);timer=setTimeout(()=>{p.kill('SIGKILL');},4000);p.kill('SIGTERM');});}
+function stop(){if(stopping)return stopping;remote=null;const pending=children.splice(0).reverse();stopping=(async()=>{try{for(const p of pending)await terminate(p);}finally{stopping=null;}})();return stopping;}
 function launch(bin,args){const p=spawn(bin,args,{stdio:['ignore','inherit','inherit']});children.push(p);p.on('error',err=>{console.error(bin,err);log('error',bin+': '+err.message);stop()});p.on('exit',(code,signal)=>{if(children.includes(p)){const message=bin+' exited: code='+code+' signal='+signal;console.error(message);log('error',message);stop()}});return p;}
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function start(store){
- if(remote)throw Error('Close the existing remote session first');
+ if(remote||stopping||starting||shuttingDown)throw Error('Close the existing remote session first');
+ starting=true;
+ try {
  remote=store;const profile=data+'/profiles/'+store;mkdirSync(profile,{recursive:true,mode:0o700});
  launch('Xvfb',[':99','-screen','0','1280x800x24','-nolisten','tcp']);await delay(600);
  if(remote!==store)throw Error('Display failed');
@@ -27,6 +30,7 @@ async function start(store){
  launch('websockify',['127.0.0.1:6081','127.0.0.1:5900']);
  launch('chromium',['--no-first-run','--disable-dev-shm-usage','--user-data-dir='+profile,'--start-maximized',stores[store]]);
  log('remote','Opened '+store);
+ }catch(e){await stop();throw e}finally{starting=false}
 }
 async function scan(){
  if(busy)return;busy=true;
@@ -38,7 +42,7 @@ async function scan(){
  log('scan','Epic: '+offers.length+' active free offers (list only)');
  }catch(e){log('error','Epic scan: '+e.message)}finally{set('lastScan',Date.now());busy=false}
 }
-const status=()=>({version:'0.1.1',stores:Object.keys(stores),remote,busy,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),offers:db.prepare('SELECT * FROM offers').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.1.2',stores:Object.keys(stores),remote,busy,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),offers:db.prepare('SELECT * FROM offers').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)void scan()},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
 function sameOrigin(req){try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}}
@@ -53,7 +57,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/scan'){void scan();return json(res,{ok:true})}
  if(u.pathname==='/api/frequency'){set('frequency',normalizeFrequency(u.searchParams.get('hours')));return json(res,{ok:true})}
  if(u.pathname==='/api/remote/start'){const s=u.searchParams.get('store');if(!Object.hasOwn(stores,s))return json(res,{error:'Unknown store'},400);await start(s);return json(res,{ok:true})}
- if(u.pathname==='/api/remote/stop'){stop();return json(res,{ok:true})}
+ if(u.pathname==='/api/remote/stop'){await stop();return json(res,{ok:true})}
  return json(res,{error:'Not found'},404);
  }
  if(req.method!=='GET')return json(res,{error:'Method not allowed'},405);
@@ -80,4 +84,5 @@ server.on('upgrade',(req,socket,head)=>{
  });
 });
 server.listen(Number(process.env.PORT||8080),'0.0.0.0');
-process.on('SIGTERM',()=>{clearInterval(timer);stop();server.close();db.close();process.exit(0)});
+async function shutdown(){if(shuttingDown)return;shuttingDown=true;clearInterval(timer);server.close();await stop();process.exit(0)}
+process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

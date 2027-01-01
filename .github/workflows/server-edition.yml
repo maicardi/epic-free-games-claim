@@ -28,4 +28,4 @@ jobs:
           context: .
           file: server/Dockerfile
           push: true
-          tags: ghcr.io/maicardi/game-auto-claimer:0.1.1
+          tags: ghcr.io/maicardi/game-auto-claimer:0.1.2
