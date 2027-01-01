@@ -48,3 +48,8 @@ Fix missing Portuguese summary label. Stop Epic product navigation and claiming 
 
 ## 0.2.9
 Per-store browser profile reset with explicit confirmation, authenticated same-origin POST, strict store allowlist, busy/browser checks and rejection of symlinked or locked profiles. Resets session status only; preserves other profiles, settings, offers, history and activation codes. Microsoft/Fab reset controls are in the remote sessions section. A stale Chromium SingletonLock after an abnormal shutdown blocks reset conservatively. Tests cover isolation, missing profiles, path traversal and locks. No Compose changes.
+
+
+## 0.2.10
+
+Manual noVNC sessions run without CDP or Playwright. Closing a manual session terminates Chromium before the display and marks authentication unverified; use the explicit Verify action. Automatic sessions retain loopback CDP and existing security-challenge stop behavior. No Compose changes.

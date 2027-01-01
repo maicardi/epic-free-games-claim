@@ -46,12 +46,13 @@ const configuration=()=>claimSettings(JSON.parse(get('claimSettings','{}')),STOR
 db.exec("CREATE TABLE IF NOT EXISTS session_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
 db.exec("INSERT OR IGNORE INTO session_health SELECT store,state,detail,updated_at FROM store_health WHERE state IN ('connected','login','manual')");
 function setSession(store,state,detail){if(state!=='connected')cycleSummary?.issue(store,state);tasks.line('task.session',{store:STORE_NAMES[store]||store,state},state==='connected'?'info':'warning');db.prepare('INSERT OR REPLACE INTO session_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString())}
-let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa',browserProfile=null,browserProcess=null;
+let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa',browserProfile=null,browserProcess=null,browserAutomatic=false;
 function exited(p){return !p?.pid||p.exitCode!==null||p.signalCode!==null}
 async function waitExit(p,ms){if(exited(p))return true;return new Promise(resolve=>{let timer;const done=ok=>{clearTimeout(timer);p.removeListener('exit',onExit);resolve(ok)};const onExit=()=>done(true);p.once('exit',onExit);timer=setTimeout(()=>done(false),ms);if(exited(p))done(true)})}
 async function terminate(p){if(exited(p))return;p.kill('SIGTERM');if(!await waitExit(p,4000)){p.kill('SIGKILL');await waitExit(p,2000)}}
-async function gracefulBrowserClose(p,profile){
+async function gracefulBrowserClose(p,profile,auto){
  if(exited(p))return;
+ if(!auto){await terminate(p);return;}
  try{
   const [port,path]=readFileSync(profile+'/DevToolsActivePort','utf8').trim().split('\n');
   if(!/^\d+$/.test(port)||Number(port)>65535||!/^\/devtools\/browser\/[a-f0-9-]+$/i.test(path))throw Error('CDP not available');
@@ -63,10 +64,10 @@ async function gracefulBrowserClose(p,profile){
 }
 function stop(){
  if(stopping)return stopping;
- const pending=children.splice(0).reverse(),p=browserProcess,profile=browserProfile;
- browserProcess=null;browserProfile=null;remote=null;
+ const pending=children.splice(0).reverse(),p=browserProcess,profile=browserProfile,auto=browserAutomatic;
+ browserProcess=null;browserProfile=null;browserAutomatic=false;remote=null;
  if(!pending.length)return Promise.resolve();
- stopping=(async()=>{try{if(p)await gracefulBrowserClose(p,profile);for(const child of pending)if(child!==p)await terminate(child)}finally{stopping=null}})();return stopping;
+ stopping=(async()=>{try{if(p)await gracefulBrowserClose(p,profile,auto);for(const child of pending)if(child!==p)await terminate(child)}finally{stopping=null}})();return stopping;
 }
 function launch(bin,args){const p=spawn(bin,args,{stdio:['ignore','inherit','inherit']});children.push(p);p.on('error',err=>{console.error(bin,err);log('error',bin+': '+err.message);stop()});p.on('exit',(code,signal)=>{if(children.includes(p)){const message=bin+' exited: code='+code+' signal='+signal;console.error(message);log('error',message);stop()}});return p;}
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -79,17 +80,18 @@ async function start(store,auto=false){
  if(remote!==store)throw Error('Display failed');
  launch('x11vnc',['-display',':99','-localhost','-rfbport','5900','-forever','-shared','-nopw']);
  launch('websockify',['127.0.0.1:6081','127.0.0.1:5900']);
- const debugArgs=['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0'];
+ const debugArgs=auto?['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0']:[];
  let shmBytes=0;try{const s=statfsSync('/dev/shm');shmBytes=s.bsize*s.bavail}catch{}
  const shmArgs=shmBytes>=128*1024*1024?[]:['--disable-dev-shm-usage'];
  log('browser',store+' · /dev/shm available: '+Math.round(shmBytes/1048576)+' MiB · '+(shmArgs.length?'temporary files':'shared memory'));
  rmSync(profile+'/DevToolsActivePort',{force:true});
- browserProfile=profile;
+ browserProfile=profile;browserAutomatic=auto;
  browserProcess=launch('chromium',['--no-first-run',...shmArgs,'--user-data-dir='+profile,'--start-maximized',...debugArgs,auto?'about:blank':stores[store]]);
  log('remote','Opened '+store+' ('+(auto?'automatic':'manual')+')');
  }catch(e){await stop();throw e}finally{starting=false}
 }
 async function connectProfile(store){
+ if(!browserAutomatic||remote!==store)throw Error('CDP is only available in automatic sessions');
  const path=data+'/profiles/'+store+'/DevToolsActivePort';let port=null;
  for(let i=0;i<30&&remote===store&&!shuttingDown;i++){
   try{const first=readFileSync(path,'utf8').split('\n')[0];if(/^\d+$/.test(first)&&Number(first)>0&&Number(first)<=65535){port=Number(first);break}}catch{}
@@ -228,7 +230,7 @@ async function scan(doClaims=true,scheduled=false,id=null){
   }
  }catch(e){tasks.line('Errore',{},'error');throw e}finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';tasks.line('task.end');tasks.finish();const summary=cycleSummary;cycleSummary=null;if(summary&&id){try{const s=telegram();if(s.enabled&&s.summary){const task=tasks.get(id);const next=Number(get('lastScan','0'))+Number(get('frequency','6'))*3600000;enqueue('summary:'+id,'summary',summaryMessage(summary.snapshot(),task,next,s.language));}}catch{log('error','Telegram: summary generation failed')}}void flushNotifications()}
 }
-const status=()=>({version:'0.2.9',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.10',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0')) >=Number(get('frequency','6'))*3600000)beginScan(true,true)},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
@@ -273,13 +275,11 @@ const server=http.createServer(async(req,res)=>{
  }
  if(u.pathname==='/api/remote/stop'){
  if(automation||busy||starting)return json(res,{error:'Operazione in corso'},409);
- const store=remote;busy=true;let browser;
+ const store=remote;busy=true;
  try{
- if(store&&store!=='legacy'&&Object.hasOwn(STORE_NAMES,store)){
- stage='Verifica sessione '+STORE_NAMES[store];
- try{browser=await connectProfile(store);const pages=browser.contexts()[0]?.pages()??[];const page=pages.find(p=>{try{return new URL(p.url()).origin===new URL(stores[store]).origin}catch{return false}})||pages[0];if(page){await preparePage(page);await inspectSession(page,store,false)}}catch{setSession(store,'unknown','Sessione non verificabile prima della chiusura')}
- }
- }finally{await stop();if(browser)await browser.close().catch(()=>{});busy=false;stage='Browser chiuso'}
+ await stop();
+ if(store&&store!=='legacy'&&Object.hasOwn(STORE_NAMES,store))setSession(store,'unknown','Sessione manuale chiusa; usare Verifica per controllare lo stato');
+ }finally{busy=false;stage='Browser chiuso'}
  return json(res,{ok:true})
  }
  return json(res,{error:'Not found'},404);
