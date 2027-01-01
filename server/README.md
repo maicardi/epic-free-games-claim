@@ -1,4 +1,4 @@
-# Game Auto Claimer — server edition 0.1.3
+# Game Auto Claimer — server edition 0.2.0
 
 Independent GPL-3.0 server edition of the original project, not the original extension. The original source remains unchanged.
 
@@ -18,3 +18,6 @@ Restore the working noVNC path `remote-ws`. Stop Chromium before the display and
 
 ## 0.1.3
 Telegram settings, test message and persistent deduplication/retry queue for detected Epic offers, with game images when available. Token is stored in the private SQLite volume, not returned by the API; use HTTPS for administration. Confirmed-claim notifications and other store adapters are not active yet. Delivery is at-least-once on ambiguous network failures. No changes to existing Compose required.
+
+## 0.2.0 — experimental automatic claims
+Epic, Steam and GOG adapters reuse upstream code (see upstream/README.md). Enable each store and automatic claiming explicitly in the dashboard. Scheduled checks honor those settings; manual discovery does not claim. Browser automation connects via private loopback CDP to the existing sandboxed Chromium profile, and never handles CAPTCHA or consent automatically. Close manual noVNC sessions before scans; auto runs are exclusive and close the browser afterward. Epic requires a known zero-price active promotion and an unambiguous product CTA; checkout confirmation requires an explicit zero total and the upstream free-order label. Steam requires a -100% offer, a zero final price and the original free-license endpoint. GOG uses only its dedicated giveaway claim endpoint. Confirmations use a fresh ownership or giveaway-status check; ambiguous outcomes remain unconfirmed. Telegram reports discovered offers, confirmed claims and intervention/error states. Single profile/account per store; history is not account-scoped. Steam offers without dates are deduplicated by app ID. No live-account integration test has been performed; selectors can change and adapters fail closed. No Compose changes required; maintain sandbox and existing persistent volume.

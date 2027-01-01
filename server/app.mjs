@@ -1,7 +1,10 @@
 import http from 'node:http';
 import {defaults,settings,publicSettings,offerMessage,sendTelegram} from './telegram.mjs';
 import {spawn} from 'node:child_process';
-import {mkdirSync,readFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,rmSync} from 'node:fs';
+import {chromium} from 'playwright-core';
+import {preparePage,discoverStore,claimers} from './claims.mjs';
+import {STORE_NAMES,STORE_DEFAULTS,claimSettings,offerKey,confirmedMessage} from './claims-policy.mjs';
 import {resolve,extname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {WebSocketServer,WebSocket} from 'ws';
@@ -28,12 +31,15 @@ async function flushNotifications(){
  }}finally{notifying=false}
 }
 async function readJson(req){let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>8192)throw Error('Richiesta troppo grande')}return JSON.parse(body||'{}')}
-let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false;
+db.exec("CREATE TABLE IF NOT EXISTS store_offers(store TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,end TEXT,url TEXT,photo TEXT,PRIMARY KEY(store,id));CREATE TABLE IF NOT EXISTS claim_states(store TEXT NOT NULL,offer_id TEXT NOT NULL,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(store,offer_id));CREATE TABLE IF NOT EXISTS store_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
+if(get('offersMigrated','0')==='0'){db.exec("INSERT OR IGNORE INTO store_offers(store,id,title,end) SELECT 'epic',id,title,end FROM offers");set('offersMigrated','1')}
+const configuration=()=>claimSettings(JSON.parse(get('claimSettings','{}')),STORE_DEFAULTS);
+let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa';
 async function terminate(p){if(p.exitCode!==null||p.signalCode!==null||!p.pid)return;await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);p.removeListener('exit',done);resolve()};p.once('exit',done);timer=setTimeout(()=>{p.kill('SIGKILL');},4000);p.kill('SIGTERM');});}
-function stop(){if(stopping)return stopping;remote=null;const pending=children.splice(0).reverse();stopping=(async()=>{try{for(const p of pending)await terminate(p);}finally{stopping=null;}})();return stopping;}
+function stop(){if(stopping)return stopping;remote=null;const pending=children.splice(0).reverse();if(!pending.length)return Promise.resolve();stopping=(async()=>{try{for(const p of pending)await terminate(p);}finally{stopping=null;}})();return stopping;}
 function launch(bin,args){const p=spawn(bin,args,{stdio:['ignore','inherit','inherit']});children.push(p);p.on('error',err=>{console.error(bin,err);log('error',bin+': '+err.message);stop()});p.on('exit',(code,signal)=>{if(children.includes(p)){const message=bin+' exited: code='+code+' signal='+signal;console.error(message);log('error',message);stop()}});return p;}
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
-async function start(store){
+async function start(store,auto=false){
  if(remote||stopping||starting||shuttingDown)throw Error('Close the existing remote session first');
  starting=true;
  try {
@@ -42,23 +48,110 @@ async function start(store){
  if(remote!==store)throw Error('Display failed');
  launch('x11vnc',['-display',':99','-localhost','-rfbport','5900','-forever','-shared','-nopw']);
  launch('websockify',['127.0.0.1:6081','127.0.0.1:5900']);
- launch('chromium',['--no-first-run','--disable-dev-shm-usage','--user-data-dir='+profile,'--start-maximized',stores[store]]);
+ const debugArgs=auto?['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0']:[];
+ if(auto)rmSync(profile+'/DevToolsActivePort',{force:true});
+ launch('chromium',['--no-first-run','--disable-dev-shm-usage','--user-data-dir='+profile,'--start-maximized',...debugArgs,auto?'about:blank':stores[store]]);
  log('remote','Opened '+store);
  }catch(e){await stop();throw e}finally{starting=false}
 }
-async function scan(){
- if(busy||shuttingDown)return;busy=true;
+async function withStoreBrowser(store,work){
+ if(remote||starting||stopping||shuttingDown)throw Error('Browser occupato da una sessione manuale');
+ automation=true;let browser;
  try{
- const r=await fetch('https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=IT&allowCountries=IT',{signal:AbortSignal.timeout(20000)});
- if(!r.ok)throw Error('HTTP '+r.status);
- const offers=epicOffers(await r.json());
- db.exec('BEGIN');try{db.exec('DELETE FROM offers');for(const o of offers)db.prepare('INSERT INTO offers VALUES(?,?,?)').run(o.id,o.title,o.end);db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}
- const s=telegram();if(s.enabled&&s.offers)for(const o of offers)enqueue('epic:offer:'+o.id+':'+o.end,'offers',offerMessage(o),o.photo);
- log('scan','Epic: '+offers.length+' active free offers (list only)');
- void flushNotifications();
- }catch(e){log('error','Epic scan: '+e.message)}finally{set('lastScan',Date.now());busy=false}
+  await start(store,true);
+  const path=data+'/profiles/'+store+'/DevToolsActivePort';
+  let port=null;for(let i=0;i<60&&remote===store&&!shuttingDown;i++){
+   try{const first=readFileSync(path,'utf8').split('\n')[0];if(/^\d+$/.test(first)&&Number(first)>0&&Number(first)<=65535){port=Number(first);break}}catch{}
+   await delay(500);
+  }
+  if(!port)throw Error('Chromium non disponibile per il riscatto');
+  browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:10000});
+  const context=browser.contexts()[0];if(!context)throw Error('Profilo browser non disponibile');
+  const page=context.pages()[0]||await context.newPage();await preparePage(page);
+  return await work(page);
+ }finally{
+  await stop();
+  if(browser)await browser.close().catch(()=>{});
+  automation=false;
+ }
 }
-const status=()=>({version:'0.1.3',stores:Object.keys(stores),remote,busy,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),offers:db.prepare('SELECT * FROM offers').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+function setHealth(store,state,detail){
+ db.prepare('INSERT OR REPLACE INTO store_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString());
+}
+function noticeIssue(store,state,detail){
+ const s=telegram(),kind=state==='login'||state==='manual'?'login':'errors';
+ if(s.enabled&&s[kind])enqueue(store+':issue:'+state+':'+new Date().toISOString().slice(0,10),kind,'⚠️ '+STORE_NAMES[store]+' — '+detail+'\nApri il pannello per verificare la sessione noVNC.');
+}
+function saveOffers(store,offers){
+ const unique=[...new Map(offers.filter(o=>o&&o.id&&o.title).map(o=>[String(o.id),{...o,id:String(o.id)}])).values()];
+ db.exec('BEGIN');try{
+ db.prepare('DELETE FROM store_offers WHERE store=?').run(store);
+ for(const o of unique)db.prepare('INSERT INTO store_offers VALUES(?,?,?,?,?,?)').run(store,o.id,o.title,o.end??null,o.url??null,o.photo??null);
+ const s=telegram();if(s.enabled&&s.offers)for(const o of unique)enqueue(offerKey(store,o),'offers',offerMessage(o,store),o.photo??null);
+ db.exec('COMMIT');
+ }catch(e){db.exec('ROLLBACK');throw e}
+ log('scan',STORE_NAMES[store]+': '+unique.length+' offerte rilevate');return unique;
+}
+function recordClaim(store,o,r){
+ const now=new Date().toISOString();
+ db.exec('BEGIN');try{
+  db.prepare('INSERT OR REPLACE INTO claim_states VALUES(?,?,?,?,?)').run(store,o.id,r.state,r.detail||'',now);
+  if(r.state==='claimed'){
+   const inserted=db.prepare('INSERT OR IGNORE INTO claim_history VALUES(?,?,?,?)').run(store,o.id,o.title,now);
+   const s=telegram();if(inserted.changes&&s.enabled&&s.claimed)enqueue(store+':claimed:'+o.id,'claimed',confirmedMessage(store,o),o.photo??null);
+  }
+  db.exec('COMMIT');
+ }catch(e){db.exec('ROLLBACK');throw e}
+ log(r.state==='claimed'?'claimed':r.state==='owned'?'owned':'claim',STORE_NAMES[store]+' · '+o.title+' · '+r.state+(r.detail?' — '+r.detail:''));
+}
+async function runClaims(page,store,offers){
+ for(const o of offers){
+  if(shuttingDown||!configuration()[store].auto||!remote)break;
+  if(o.end&&Date.parse(o.end)<=Date.now())continue;
+  stage='Riscatto '+STORE_NAMES[store]+' · '+o.title;
+  let r;try{r=await claimers[store](page,o)}catch{r={state:'unknown',detail:'Procedura interrotta o risposta non verificabile'}}
+  recordClaim(store,o,r);
+  if(r.state==='login'||r.state==='manual'){setHealth(store,r.state,r.detail);noticeIssue(store,r.state,r.detail);break}
+  if(r.state==='unknown'){setHealth(store,'warning',r.detail);noticeIssue(store,'unknown',r.detail);break}
+  if(r.state==='not-free'){setHealth(store,'warning',r.detail);noticeIssue(store,'not-free',r.detail)}
+  else setHealth(store,'connected','Sessione verificata');
+ }
+}
+async function epicDiscovery(){
+ const r=await fetch('https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=IT&allowCountries=IT',{signal:AbortSignal.timeout(20000)});
+ if(!r.ok)throw Error('HTTP '+r.status);const body=await r.json();if(!Array.isArray(body?.data?.Catalog?.searchStore?.elements))throw Error('Risposta Epic non riconosciuta');
+ return epicOffers(body);
+}
+async function scan(doClaims=true){
+ if(busy||shuttingDown)return;busy=true;const config=configuration();
+ try{
+  for(const store of Object.keys(config)){
+   if(shuttingDown)break;
+   if(!config[store].enabled)continue;
+   stage='Controllo '+STORE_NAMES[store];
+   try{
+    if(store==='epic'){
+     const offers=saveOffers(store,await epicDiscovery());
+     if(doClaims&&config[store].auto&&offers.length){
+      if(remote||stopping||starting){setHealth(store,'deferred','Browser occupato: chiudere la sessione manuale');continue}
+      await withStoreBrowser(store,page=>runClaims(page,store,offers));
+     }
+    }else{
+     if(remote||stopping||starting){setHealth(store,'deferred','Browser occupato: chiudere la sessione manuale');continue}
+     await withStoreBrowser(store,async page=>{
+      const found=await discoverStore(page,store),offers=saveOffers(store,found.offers);
+      if(found.login===true)setHealth(store,'connected','Sessione verificata');
+      else if(found.login===false){setHealth(store,'login','Autenticazione richiesta');noticeIssue(store,'login','Autenticazione richiesta');return}
+      else setHealth(store,'unknown','Sessione non verificata');
+      if(doClaims&&config[store].auto&&offers.length)await runClaims(page,store,offers);
+     });
+    }
+   }catch(e){const detail=String(e?.message||'Errore store').replace(/https?:\/\/\S+/g,'[URL]').slice(0,180);setHealth(store,'error',detail);noticeIssue(store,'error',detail);log('error',STORE_NAMES[store]+': '+detail)}
+   void flushNotifications();
+  }
+ }finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';void flushNotifications()}
+}
+const status=()=>({version:'0.2.0',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)void scan()},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
@@ -73,14 +166,16 @@ const server=http.createServer(async(req,res)=>{
  if(!sameOrigin(req))return json(res,{error:'Origin rejected'},403);
  if(u.pathname==='/api/telegram'){const next=settings(await readJson(req),telegram());set('telegram',JSON.stringify(next));return json(res,publicSettings(next))}
  if(u.pathname==='/api/telegram/test'){await sendTelegram(telegram(),'✅ Game Auto Claimer — Notifica di prova');return json(res,{ok:true})}
- if(u.pathname==='/api/scan'){void scan();return json(res,{ok:true})}
+ if(u.pathname==='/api/store-settings'){const next=claimSettings(await readJson(req),configuration());set('claimSettings',JSON.stringify(next));return json(res,next)}
+ if(u.pathname==='/api/scan'){if(busy)return json(res,{error:'Controllo già in corso'},409);void scan(u.searchParams.get('claim')==='1');return json(res,{ok:true})}
  if(u.pathname==='/api/frequency'){set('frequency',normalizeFrequency(u.searchParams.get('hours')));return json(res,{ok:true})}
- if(u.pathname==='/api/remote/start'){const s=u.searchParams.get('store');if(!Object.hasOwn(stores,s))return json(res,{error:'Unknown store'},400);await start(s);return json(res,{ok:true})}
- if(u.pathname==='/api/remote/stop'){await stop();return json(res,{ok:true})}
+ if(u.pathname==='/api/remote/start'){if(busy||automation)return json(res,{error:'Controllo in corso'},409);const s=u.searchParams.get('store');if(!Object.hasOwn(stores,s))return json(res,{error:'Unknown store'},400);await start(s);return json(res,{ok:true})}
+ if(u.pathname==='/api/remote/stop'){if(automation)return json(res,{error:'Riscatto automatico in corso'},409);await stop();return json(res,{ok:true})}
  return json(res,{error:'Not found'},404);
  }
  if(req.method!=='GET')return json(res,{error:'Method not allowed'},405);
  if(u.pathname==='/api/telegram')return json(res,publicSettings(telegram()));
+ if(u.pathname==='/api/store-settings')return json(res,configuration());
  if(u.pathname==='/api/status')return json(res,status());
  if(u.pathname==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(readFileSync(new URL('./index.html',import.meta.url)));return}
  if(u.pathname.startsWith('/novnc/')){
@@ -94,7 +189,7 @@ const server=http.createServer(async(req,res)=>{
 });
 const wss=new WebSocketServer({noServer:true,handleProtocols:p=>p.has('binary')?'binary':false});
 server.on('upgrade',(req,socket,head)=>{
- if(req.url!=='/remote-ws'||!remote||!sameOrigin(req)||!authenticated(req.headers.authorization,password)){socket.destroy();return}
+ if(req.url!=='/remote-ws'||!remote||automation||!sameOrigin(req)||!authenticated(req.headers.authorization,password)){socket.destroy();return}
  wss.handleUpgrade(req,socket,head,client=>{
  const upstream=new WebSocket('ws://127.0.0.1:6081',['binary']);
  const queue=[];client.on('message',(d,b)=>{if(upstream.readyState===1)upstream.send(d,{binary:b});else if(queue.length<100)queue.push([d,b]);else client.close()});

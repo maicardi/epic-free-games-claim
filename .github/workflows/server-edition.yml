@@ -19,8 +19,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install and bundle browser adapters
+        working-directory: server
+        run: |
+          npm install --no-audit --no-fund
+          npm run build:adapters
       - run: node --test server/*.test.mjs
-      - run: node --check server/app.mjs && node --check server/telegram.mjs
+      - run: node --check server/app.mjs && node --check server/telegram.mjs && node --check server/claims.mjs
       - name: Read server version
         id: version
         run: |

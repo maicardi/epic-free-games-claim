@@ -17,7 +17,8 @@ export function epicOffers(body,now=Date.now()){
  return (body?.data?.Catalog?.searchStore?.elements??[]).flatMap(e=>{
  const active=(e.promotions?.promotionalOffers??[]).flatMap(p=>p.promotionalOffers??[]).find(p=>p.discountSetting?.discountPercentage===0&&Date.parse(p.startDate)<=now&&Date.parse(p.endDate)>now);
  if(!active||e.price?.totalPrice?.discountPrice!==0||!e.id)return [];
- const slug=e.catalogNs?.mappings?.find(m=>m.pageType==='productHome')?.pageSlug||e.productSlug||e.urlSlug;
+ // Adapted from upstream resolveEpicSlug: prefer catalog and offer mappings, then legacy product slug.
+ const slug=[...(e.catalogNs?.mappings??[]).map(m=>m?.pageSlug),...(e.offerMappings??[]).map(m=>m?.pageSlug),e.productSlug,e.urlSlug].filter(v=>typeof v==='string').map(v=>v.trim().replace(/^\/+|\/+$/g,'').split('/')[0]).find(v=>/^[a-zA-Z0-9_-]+$/.test(v));
  const url=typeof slug==='string'&&/^[a-zA-Z0-9_-]+$/.test(slug)?'https://store.epicgames.com/it/p/'+slug:'https://store.epicgames.com/it/free-games';
  const image=e.keyImages?.find(i=>['OfferImageWide','DieselStoreFrontWide','Thumbnail'].includes(i.type))?.url;
  return [{id:e.id,title:String(e.title??e.id),end:active.endDate,url,photo:typeof image==='string'&&image.startsWith('https://')?image:null}];
