@@ -19,8 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test server/core.test.mjs
-      - run: node --check server/app.mjs
+      - run: node --test server/*.test.mjs
+      - run: node --check server/app.mjs && node --check server/telegram.mjs
       - name: Read server version
         id: version
         run: |

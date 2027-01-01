@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {settings,publicSettings,defaults,offerMessage,sendTelegram} from './telegram.mjs';
+const token='123456:abcdefghijklmnopqrstuvwxyz_123';
+test('validates config and preserves hidden token',()=>{let s=settings({enabled:true,token,chat:'-123'},defaults);assert.equal(settings({token:''},s).token,token);assert.equal(publicSettings(s).token,undefined);assert.equal(publicSettings(s).hasToken,true);assert.throws(()=>settings({enabled:true},defaults));assert.throws(()=>settings({token:'bad'},defaults))});
+test('message explicitly says offer and no claim',()=>{assert.match(offerMessage({title:'Test',end:'2027-01-03T00:00:00Z'}),/Nuova offerta/);});
+test('sends without leaking token on failure',async()=>{const s=settings({token,chat:'1'},defaults);let body;await sendTelegram(s,'test',null,async(u,o)=>{body=JSON.parse(o.body);return {ok:true,json:async()=>({ok:true})}});assert.equal(body.chat_id,'1');await assert.rejects(sendTelegram(s,'test',null,async()=>{throw Error(token)}),{message:'Connessione Telegram non riuscita'})});

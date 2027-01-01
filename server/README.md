@@ -1,4 +1,4 @@
-# Game Auto Claimer — server edition 0.1.2
+# Game Auto Claimer — server edition 0.1.3
 
 Independent GPL-3.0 server edition of the original project, not the original extension. The original source remains unchanged.
 
@@ -15,3 +15,6 @@ Install Debian chromium-sandbox explicitly, initialize X11 socket directory as r
 
 ## 0.1.2
 Restore the working noVNC path `remote-ws`. Stop Chromium before the display and wait for child exits. Keep a stable container hostname and a 30-second shutdown grace period in Compose. A profile lock is never removed automatically: if a crash leaves a stale lock, stop every container sharing the volume before removing the three Singleton entries. Keep the existing tested seccomp profile when upgrading. Do not mount the same profile volume into multiple running containers.
+
+## 0.1.3
+Telegram settings, test message and persistent deduplication/retry queue for detected Epic offers, with game images when available. Token is stored in the private SQLite volume, not returned by the API; use HTTPS for administration. Confirmed-claim notifications and other store adapters are not active yet. Delivery is at-least-once on ambiguous network failures. No changes to existing Compose required.

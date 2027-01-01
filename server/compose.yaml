@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: ghcr.io/maicardi/game-auto-claimer:0.1.2
+    image: ghcr.io/maicardi/game-auto-claimer:latest
     hostname: game-auto-claimer
     stop_grace_period: 30s
     security_opt:

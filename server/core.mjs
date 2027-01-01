@@ -17,6 +17,9 @@ export function epicOffers(body,now=Date.now()){
  return (body?.data?.Catalog?.searchStore?.elements??[]).flatMap(e=>{
  const active=(e.promotions?.promotionalOffers??[]).flatMap(p=>p.promotionalOffers??[]).find(p=>p.discountSetting?.discountPercentage===0&&Date.parse(p.startDate)<=now&&Date.parse(p.endDate)>now);
  if(!active||e.price?.totalPrice?.discountPrice!==0||!e.id)return [];
- return [{id:e.id,title:String(e.title??e.id),end:active.endDate}];
+ const slug=e.catalogNs?.mappings?.find(m=>m.pageType==='productHome')?.pageSlug||e.productSlug||e.urlSlug;
+ const url=typeof slug==='string'&&/^[a-zA-Z0-9_-]+$/.test(slug)?'https://store.epicgames.com/it/p/'+slug:'https://store.epicgames.com/it/free-games';
+ const image=e.keyImages?.find(i=>['OfferImageWide','DieselStoreFrontWide','Thumbnail'].includes(i.type))?.url;
+ return [{id:e.id,title:String(e.title??e.id),end:active.endDate,url,photo:typeof image==='string'&&image.startsWith('https://')?image:null}];
  });
 }
