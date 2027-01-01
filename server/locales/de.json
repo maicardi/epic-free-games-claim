@@ -159,5 +159,15 @@
   "summary.claims": "Neue Einlösungen",
   "summary.codes": "Neue Codes",
   "summary.duration": "Dauer",
-  "summary.next": "Nächste geplante Prüfung"
+  "summary.next": "Nächste geplante Prüfung",
+  "Annulla": "Abbrechen",
+  "Reimposta profilo": "Profil zurücksetzen",
+  "profile.button": "{store}-Profil zurücksetzen",
+  "profile.description": "Alle lokalen Browserdaten dieses Shops einschließlich Cookies, Cache und Anmeldungen werden gelöscht. Eine erneute Anmeldung ist erforderlich. Andere Shops, Angebote, Verlauf und Aktivierungscodes bleiben unverändert.",
+  "profile.running": "Profil wird zurückgesetzt…",
+  "profile.reset.done": "Profil zurückgesetzt. Erneut beim Shop anmelden.",
+  "profile.busy": "Browser schließen und laufende Vorgänge abwarten.",
+  "profile.locked": "Das Profil ist gesperrt und wurde nicht gelöscht.",
+  "profile.invalid": "Ungültige Anfrage zum Zurücksetzen.",
+  "profile.failed": "Profil konnte nicht zurückgesetzt werden. Serverprotokolle prüfen."
 }

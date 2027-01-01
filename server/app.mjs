@@ -1,3 +1,4 @@
+import {resetProfile} from './profiles.mjs';
 import {createSummary,summaryMessage} from './summary.mjs';
 import {createTasks} from './task.mjs';
 import {translate,language,detailText,languages} from './i18n.mjs';
@@ -227,7 +228,7 @@ async function scan(doClaims=true,scheduled=false,id=null){
   }
  }catch(e){tasks.line('Errore',{},'error');throw e}finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';tasks.line('task.end');tasks.finish();const summary=cycleSummary;cycleSummary=null;if(summary&&id){try{const s=telegram();if(s.enabled&&s.summary){const task=tasks.get(id);const next=Number(get('lastScan','0'))+Number(get('frequency','6'))*3600000;enqueue('summary:'+id,'summary',summaryMessage(summary.snapshot(),task,next,s.language));}}catch{log('error','Telegram: summary generation failed')}}void flushNotifications()}
 }
-const status=()=>({version:'0.2.8',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.9',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0')) >=Number(get('frequency','6'))*3600000)beginScan(true,true)},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
@@ -247,6 +248,23 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/scan'){if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima del controllo'},409);const id=beginScan(u.searchParams.get('claim')==='1');return id?json(res,{ok:true,id}):json(res,{error:'Operazione in corso'},409)}
  if(u.pathname==='/api/frequency'){set('frequency',normalizeFrequency(u.searchParams.get('hours')));return json(res,{ok:true})}
  if(u.pathname==='/api/remote/start'){if(busy||automation)return json(res,{error:'Controllo in corso'},409);const s=u.searchParams.get('store');if(!Object.hasOwn(stores,s))return json(res,{error:'Unknown store'},400);await start(s);return json(res,{ok:true})}
+ if(u.pathname==='/api/profile/reset'){
+ const body=await readJson(req),store=body?.store;
+ if(typeof store!=='string'||!Object.hasOwn(stores,store)||body.confirm!==store)return json(res,{error:'profile.invalid'},400);
+ if(busy||remote||starting||stopping||automation||shuttingDown||children.length||browserProcess)return json(res,{error:'profile.busy'},409);
+ busy=true;
+ try{
+  try{resetProfile(data,store)}catch(e){if(e.message==='Profile locked')return json(res,{error:'profile.locked'},409);log('error','Profile reset failed: '+store);return json(res,{error:'profile.failed'},500)}
+  db.exec('BEGIN');try{
+   db.prepare('DELETE FROM session_health WHERE store=?').run(store);
+   db.prepare('DELETE FROM store_health WHERE store=?').run(store);
+   operation(store,'unknown','profile.reset.done');
+   log('profile','Profile reset: '+store);
+   db.exec('COMMIT');
+  }catch(e){db.exec('ROLLBACK');throw e}
+  return json(res,{ok:true})
+ }finally{busy=false}
+ }
  if(u.pathname==='/api/session/check'){
  const store=u.searchParams.get('store');if(store==='legacy'||!Object.hasOwn(STORE_NAMES,store))return json(res,{error:'Store non supportato'},400);
  if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima della verifica'},409);

@@ -45,3 +45,6 @@ Independent Telegram summary enabled by default for scheduled cycles only, inclu
 
 ## 0.2.8
 Fix missing Portuguese summary label. Stop Epic product navigation and claiming when a session verification or product inspection encounters a security challenge or sign-in requirement; leave manual verification to the user. Respect Docker shared-memory allocation when at least 128 MiB is available; retain fallback for smaller deployments. Log shared-memory mode and graceful browser shutdown outcome without cookies, tokens or page contents. This is a compatibility and diagnostics change, not a guarantee of acceptance by Cloudflare. No Compose changes.
+
+## 0.2.9
+Per-store browser profile reset with explicit confirmation, authenticated same-origin POST, strict store allowlist, busy/browser checks and rejection of symlinked or locked profiles. Resets session status only; preserves other profiles, settings, offers, history and activation codes. Microsoft/Fab reset controls are in the remote sessions section. A stale Chromium SingletonLock after an abnormal shutdown blocks reset conservatively. Tests cover isolation, missing profiles, path traversal and locks. No Compose changes.

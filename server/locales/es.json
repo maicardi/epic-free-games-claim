@@ -159,5 +159,15 @@
   "summary.claims": "Nuevos canjes",
   "summary.codes": "Nuevos códigos",
   "summary.duration": "Duración",
-  "summary.next": "Próxima comprobación prevista"
+  "summary.next": "Próxima comprobación prevista",
+  "Annulla": "Cancelar",
+  "Reimposta profilo": "Restablecer perfil",
+  "profile.button": "Restablecer perfil de {store}",
+  "profile.description": "Se eliminarán los datos locales del navegador de esta tienda, incluidas las cookies, la caché y las sesiones. Tendrás que iniciar sesión de nuevo. Las demás tiendas, ofertas, historial y códigos no cambiarán.",
+  "profile.running": "Restableciendo perfil…",
+  "profile.reset.done": "Perfil restablecido. Inicia sesión de nuevo.",
+  "profile.busy": "Cierra el navegador y espera a que terminen las operaciones.",
+  "profile.locked": "El perfil está bloqueado. No se ha eliminado.",
+  "profile.invalid": "Solicitud de restablecimiento no válida.",
+  "profile.failed": "No se pudo restablecer el perfil. Consulta los registros del servidor."
 }

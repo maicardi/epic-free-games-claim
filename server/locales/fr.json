@@ -159,5 +159,15 @@
   "summary.claims": "Nouvelles récupérations",
   "summary.codes": "Nouveaux codes",
   "summary.duration": "Durée",
-  "summary.next": "Prochaine vérification prévue"
+  "summary.next": "Prochaine vérification prévue",
+  "Annulla": "Annuler",
+  "Reimposta profilo": "Réinitialiser le profil",
+  "profile.button": "Réinitialiser le profil {store}",
+  "profile.description": "Toutes les données locales du navigateur de cette boutique seront supprimées, y compris les cookies, le cache et les sessions. Vous devrez vous reconnecter. Les autres boutiques, offres, historiques et codes resteront inchangés.",
+  "profile.running": "Réinitialisation en cours…",
+  "profile.reset.done": "Profil réinitialisé. Reconnectez-vous à la boutique.",
+  "profile.busy": "Fermez le navigateur et attendez la fin des opérations.",
+  "profile.locked": "Le profil est verrouillé. Il n’a pas été supprimé.",
+  "profile.invalid": "Demande de réinitialisation invalide.",
+  "profile.failed": "Impossible de réinitialiser le profil. Consultez les journaux du serveur."
 }

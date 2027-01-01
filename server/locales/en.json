@@ -159,5 +159,15 @@
   "summary.claims": "New claims",
   "summary.codes": "New codes",
   "summary.duration": "Duration",
-  "summary.next": "Next scheduled check"
+  "summary.next": "Next scheduled check",
+  "Annulla": "Cancel",
+  "Reimposta profilo": "Reset profile",
+  "profile.button": "Reset {store} profile",
+  "profile.description": "All local browser data for this store, including cookies, cache and sign-in sessions, will be deleted. You will need to sign in again. Other stores, offers, history and activation codes will not be changed.",
+  "profile.running": "Resetting profile…",
+  "profile.reset.done": "Profile reset. Sign in to the store again.",
+  "profile.busy": "Close the browser and wait for operations to finish before resetting the profile.",
+  "profile.locked": "The profile is locked. It was not deleted.",
+  "profile.invalid": "Invalid reset request.",
+  "profile.failed": "Unable to reset the profile. Check server logs."
 }

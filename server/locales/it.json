@@ -159,5 +159,15 @@
   "summary.claims": "Nuovi riscatti",
   "summary.codes": "Nuovi codici",
   "summary.duration": "Durata",
-  "summary.next": "Prossimo controllo previsto"
+  "summary.next": "Prossimo controllo previsto",
+  "Annulla": "Annulla",
+  "Reimposta profilo": "Reimposta profilo",
+  "profile.button": "Reimposta profilo {store}",
+  "profile.description": "Verranno eliminati tutti i dati locali del browser di questo store, inclusi cookie, cache e autenticazioni. Dovrai accedere nuovamente. Le altre piattaforme, le offerte, lo storico e i codici di attivazione non saranno modificati.",
+  "profile.running": "Reimpostazione in corso…",
+  "profile.reset.done": "Profilo reimpostato. Accedi nuovamente allo store.",
+  "profile.busy": "Chiudi il browser e attendi la fine delle operazioni prima di reimpostare il profilo.",
+  "profile.locked": "Il profilo risulta bloccato. Non è stato eliminato.",
+  "profile.invalid": "Richiesta di ripristino non valida.",
+  "profile.failed": "Impossibile reimpostare il profilo. Controlla i log del server."
 }

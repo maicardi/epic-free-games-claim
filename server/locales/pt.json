@@ -159,5 +159,15 @@
   "summary.codes": "Novos códigos",
   "summary.duration": "Duração",
   "summary.next": "Próxima verificação prevista",
-  "Riepilogo automatico": "Resumo automático"
+  "Riepilogo automatico": "Resumo automático",
+  "Annulla": "Cancelar",
+  "Reimposta profilo": "Repor perfil",
+  "profile.button": "Repor perfil de {store}",
+  "profile.description": "Serão eliminados todos os dados locais do navegador desta loja, incluindo cookies, cache e sessões. Terá de iniciar sessão novamente. As outras lojas, ofertas, histórico e códigos não serão alterados.",
+  "profile.running": "A repor o perfil…",
+  "profile.reset.done": "Perfil reposto. Inicie sessão novamente.",
+  "profile.busy": "Feche o navegador e aguarde o fim das operações.",
+  "profile.locked": "O perfil está bloqueado. Não foi eliminado.",
+  "profile.invalid": "Pedido de reposição inválido.",
+  "profile.failed": "Não foi possível repor o perfil. Consulte os registos do servidor."
 }
