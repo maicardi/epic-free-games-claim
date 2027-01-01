@@ -1,3 +1,4 @@
+import {primeDiscover,primeClick,primeCode,indieDiscover,indieClaim,legacySubmit,legacyResult} from './extra-browser.ts';
 import {BUILT_IN_EPIC_LABELS as labels,hasLabel} from './upstream/epicLabels.ts';
 import {countEpicOwnedButtons,isCaptchaShown} from './upstream/helpers.ts';
 import {readOrder,isStillFreeOrder,checkoutDocuments,isCheckoutPath,totalLabels,readTotalRow,parseOrderTotal} from './upstream/epicOrderTotal.ts';
@@ -148,4 +149,4 @@ async function sessionState(store:string){
  }
  return {state:'unknown',detail:'Sessione non verificabile'};
 }
-(globalThis as any).GameClaimer={sessionState,epicState,epicGet,epicCheckout,steamSearch,steamOwned,steamClaim,steamLogin,gogDiscover,gogClaim,gogConfirm};
+(globalThis as any).GameClaimer={gogStatus,primeDiscover,primeClick,primeCode,indieDiscover,indieClaim,legacySubmit,legacyResult,sessionState,epicState,epicGet,epicCheckout,steamSearch,steamOwned,steamClaim,steamLogin,gogDiscover,gogClaim,gogConfirm};

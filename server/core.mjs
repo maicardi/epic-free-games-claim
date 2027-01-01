@@ -1,8 +1,8 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
 export const stores = {
  epic:'https://store.epicgames.com/', steam:'https://store.steampowered.com/',
- gog:'https://www.gog.com/', indiegala:'https://www.indiegala.com/',
- prime:'https://gaming.amazon.com/', legacy:'https://legacygames.com/',
+ gog:'https://www.gog.com/', indiegala:'https://freebies.indiegala.com/',
+ prime:'https://luna.amazon.com/claims/home', legacy:'https://legacygames.com/',
  microsoft:'https://account.microsoft.com/', fab:'https://www.fab.com/'
 };
 export function authenticated(header,password){

@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {offerMessage} from './telegram.mjs';import {claimSettings,STORE_NAMES} from './claims-policy.mjs';
+test('owned offer notification includes ownership in every language',()=>{const o={title:'Example',state:'owned'};for(const [l,s] of Object.entries({it:'Già posseduto',en:'Already owned',fr:'Déjà possédé',de:'Bereits im Besitz',es:'Ya en propiedad',pt:'Já adquirido'}))assert.ok(offerMessage(o,'epic',l).includes(s))});
+test('new store controls opt in',()=>{const s=claimSettings({});for(const k of ['prime','legacy','indiegala']){assert.ok(STORE_NAMES[k]);assert.deepEqual(s[k],{enabled:false,auto:false})}});

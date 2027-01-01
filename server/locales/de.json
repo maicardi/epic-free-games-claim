@@ -120,5 +120,15 @@
   "App presente nella libreria Steam": "Spiel in Steam-Bibliothek vorhanden",
   "Stato giveaway GOG verificato": "GOG-Giveaway-Status geprüft",
   "Giveaway già riscattato": "Giveaway bereits eingelöst",
-  "Procedura interrotta o risposta non verificabile": "Vorgang unterbrochen oder Antwort nicht überprüfbar"
+  "Procedura interrotta o risposta non verificabile": "Vorgang unterbrochen oder Antwort nicht überprüfbar",
+  "Riscattabile": "Einlösbar",
+  "Codice ottenuto": "Code erhalten",
+  "Offerta Prime ottenuta": "Prime-Angebot erhalten",
+  "Codici di attivazione": "Aktivierungscodes",
+  "Mostra codice": "Code anzeigen",
+  "Nessun codice ottenuto": "Keine Codes erhalten",
+  "Email Legacy": "Legacy-E-Mail",
+  "Email Legacy necessaria": "Legacy-E-Mail erforderlich",
+  "Email Legacy non valida": "Ungültige Legacy-E-Mail",
+  "Codice Legacy riscattato": "Legacy-Code eingelöst"
 }

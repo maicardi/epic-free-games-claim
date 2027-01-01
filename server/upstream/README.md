@@ -1,3 +1,4 @@
 # Upstream code
 
 Copied/adapted from the GPL-3.0 source in wxt-dev-wxt/entrypoints/utils at a20f58e01d645cdda9babecbbba8e9b0a0c28664. The original extension is retained in this repository. epicLabels, diagnosticText, steamFreeLicense and the relevant functions of steamOwnership and epicPurchaseDone are reused; imports are adapted, epicOrderTotal exports two internal readers for strict explicit-zero checking, helpers contains only the relevant DOM helpers, and gogGiveaway drops extension-specific storage glue. Browser entry and server orchestration are separate. See root LICENSE.
+0.2.4: primeGamingGiveaway, primeGamingApi (lookup portion), legacyGamesRedeem and indieGalaClaim (claimFreebie subset) extracted from the same upstream revision. Extension-specific dependencies are replaced with minimal browser adapters.

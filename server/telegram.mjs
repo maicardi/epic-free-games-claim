@@ -11,7 +11,7 @@ export function settings(input,old=defaults){
  if(s.enabled&&(!token||!chat))throw Error('Token e Chat ID obbligatori');return s;
 }
 export function publicSettings(s){const {token,...rest}=s;return {...rest,hasToken:!!token}}
-export function offerMessage(o,store='epic',lang='it'){const names={epic:'Epic Games',steam:'Steam',gog:'GOG'};const t=k=>translate(lang,k);return ['🎮 '+(names[store]||store)+' — '+t('Nuova offerta'),o.title,t('Prezzo: GRATIS'),o.end?t('Scadenza: ')+new Date(o.end).toLocaleString(language(lang),{timeZone:process.env.TZ||'UTC'}):t('Scadenza: non comunicata'),o.url||''].join('\n').slice(0,4000)}
+export function offerMessage(o,store='epic',lang='it'){const names={epic:'Epic Games',steam:'Steam',gog:'GOG',prime:'Prime Gaming',indiegala:'IndieGala',legacy:'Legacy Games'};const t=k=>translate(lang,k);return ['🎮 '+(names[store]||store)+' — '+t('Nuova offerta'),o.title,t('Prezzo: GRATIS'),...(o.state?[t('Stato')+': '+t(({owned:'Già posseduto',available:'Riscattabile',claimed:'Riscattato',collected:'Offerta Prime ottenuta',code:'Codice ottenuto',login:'Login richiesto',manual:'Intervento richiesto'})[o.state]||'Da verificare')]:[]),o.end?t('Scadenza: ')+new Date(o.end).toLocaleString(language(lang),{timeZone:process.env.TZ||'UTC'}):t('Scadenza: non comunicata'),o.url||''].join('\n').slice(0,4000)}
 export async function sendTelegram(s,text,photo,fetcher=fetch){
  if(!s.token||!s.chat)throw Error('Telegram non configurato');
  async function send(method,body){let r;try{r=await fetcher('https://api.telegram.org/bot'+s.token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:s.chat,...body}),signal:AbortSignal.timeout(12000)});}catch{throw Error('Connessione Telegram non riuscita')}
