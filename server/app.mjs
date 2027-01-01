@@ -34,9 +34,28 @@ async function readJson(req){let body='';for await(const chunk of req){body+=chu
 db.exec("CREATE TABLE IF NOT EXISTS store_offers(store TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,end TEXT,url TEXT,photo TEXT,PRIMARY KEY(store,id));CREATE TABLE IF NOT EXISTS claim_states(store TEXT NOT NULL,offer_id TEXT NOT NULL,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(store,offer_id));CREATE TABLE IF NOT EXISTS store_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
 if(get('offersMigrated','0')==='0'){db.exec("INSERT OR IGNORE INTO store_offers(store,id,title,end) SELECT 'epic',id,title,end FROM offers");set('offersMigrated','1')}
 const configuration=()=>claimSettings(JSON.parse(get('claimSettings','{}')),STORE_DEFAULTS);
-let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa';
-async function terminate(p){if(p.exitCode!==null||p.signalCode!==null||!p.pid)return;await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);p.removeListener('exit',done);resolve()};p.once('exit',done);timer=setTimeout(()=>{p.kill('SIGKILL');},4000);p.kill('SIGTERM');});}
-function stop(){if(stopping)return stopping;remote=null;const pending=children.splice(0).reverse();if(!pending.length)return Promise.resolve();stopping=(async()=>{try{for(const p of pending)await terminate(p);}finally{stopping=null;}})();return stopping;}
+let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa',browserProfile=null,browserProcess=null;
+function exited(p){return !p?.pid||p.exitCode!==null||p.signalCode!==null}
+async function waitExit(p,ms){if(exited(p))return true;return new Promise(resolve=>{let timer;const done=ok=>{clearTimeout(timer);p.removeListener('exit',onExit);resolve(ok)};const onExit=()=>done(true);p.once('exit',onExit);timer=setTimeout(()=>done(false),ms);if(exited(p))done(true)})}
+async function terminate(p){if(exited(p))return;p.kill('SIGTERM');if(!await waitExit(p,4000)){p.kill('SIGKILL');await waitExit(p,2000)}}
+async function gracefulBrowserClose(p,profile){
+ if(exited(p))return;
+ try{
+  const [port,path]=readFileSync(profile+'/DevToolsActivePort','utf8').trim().split('\n');
+  if(!/^\d+$/.test(port)||Number(port)>65535||!/^\/devtools\/browser\/[a-f0-9-]+$/i.test(path))throw Error('CDP not available');
+  const ws=new WebSocket('ws://127.0.0.1:'+port+path);
+  await new Promise(resolve=>{const timer=setTimeout(done,1500);function done(){clearTimeout(timer);ws.terminate();resolve()}ws.once('open',()=>ws.send(JSON.stringify({id:1,method:'Browser.close'})));ws.once('message',done);ws.once('error',done);ws.once('close',done)});
+  if(await waitExit(p,10000)){console.info('Chromium closed normally');return}
+ }catch{console.warn('Chromium graceful close unavailable')}
+ console.warn('Chromium shutdown fallback');await terminate(p);
+}
+function stop(){
+ if(stopping)return stopping;
+ const pending=children.splice(0).reverse(),p=browserProcess,profile=browserProfile;
+ browserProcess=null;browserProfile=null;remote=null;
+ if(!pending.length)return Promise.resolve();
+ stopping=(async()=>{try{if(p)await gracefulBrowserClose(p,profile);for(const child of pending)if(child!==p)await terminate(child)}finally{stopping=null}})();return stopping;
+}
 function launch(bin,args){const p=spawn(bin,args,{stdio:['ignore','inherit','inherit']});children.push(p);p.on('error',err=>{console.error(bin,err);log('error',bin+': '+err.message);stop()});p.on('exit',(code,signal)=>{if(children.includes(p)){const message=bin+' exited: code='+code+' signal='+signal;console.error(message);log('error',message);stop()}});return p;}
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function start(store,auto=false){
@@ -48,10 +67,11 @@ async function start(store,auto=false){
  if(remote!==store)throw Error('Display failed');
  launch('x11vnc',['-display',':99','-localhost','-rfbport','5900','-forever','-shared','-nopw']);
  launch('websockify',['127.0.0.1:6081','127.0.0.1:5900']);
- const debugArgs=auto?['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0']:[];
- if(auto)rmSync(profile+'/DevToolsActivePort',{force:true});
- launch('chromium',['--no-first-run','--disable-dev-shm-usage','--user-data-dir='+profile,'--start-maximized',...debugArgs,auto?'about:blank':stores[store]]);
- log('remote','Opened '+store);
+ const debugArgs=['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0'];
+ rmSync(profile+'/DevToolsActivePort',{force:true});
+ browserProfile=profile;
+ browserProcess=launch('chromium',['--no-first-run','--disable-dev-shm-usage','--user-data-dir='+profile,'--start-maximized',...debugArgs,auto?'about:blank':stores[store]]);
+ log('remote','Opened '+store+' ('+(auto?'automatic':'manual')+')');
  }catch(e){await stop();throw e}finally{starting=false}
 }
 async function withStoreBrowser(store,work){
@@ -123,7 +143,7 @@ async function epicDiscovery(){
  return epicOffers(body);
 }
 async function scan(doClaims=true){
- if(busy||shuttingDown)return;busy=true;const config=configuration();
+ if(busy||shuttingDown||remote||starting||stopping)return;busy=true;const config=configuration();
  try{
   for(const store of Object.keys(config)){
    if(shuttingDown)break;
@@ -151,7 +171,7 @@ async function scan(doClaims=true){
   }
  }finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';void flushNotifications()}
 }
-const status=()=>({version:'0.2.0',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.1',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)void scan()},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
@@ -167,7 +187,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/telegram'){const next=settings(await readJson(req),telegram());set('telegram',JSON.stringify(next));return json(res,publicSettings(next))}
  if(u.pathname==='/api/telegram/test'){await sendTelegram(telegram(),'✅ Game Auto Claimer — Notifica di prova');return json(res,{ok:true})}
  if(u.pathname==='/api/store-settings'){const next=claimSettings(await readJson(req),configuration());set('claimSettings',JSON.stringify(next));return json(res,next)}
- if(u.pathname==='/api/scan'){if(busy)return json(res,{error:'Controllo già in corso'},409);void scan(u.searchParams.get('claim')==='1');return json(res,{ok:true})}
+ if(u.pathname==='/api/scan'){if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima del controllo'},409);void scan(u.searchParams.get('claim')==='1');return json(res,{ok:true})}
  if(u.pathname==='/api/frequency'){set('frequency',normalizeFrequency(u.searchParams.get('hours')));return json(res,{ok:true})}
  if(u.pathname==='/api/remote/start'){if(busy||automation)return json(res,{error:'Controllo in corso'},409);const s=u.searchParams.get('store');if(!Object.hasOwn(stores,s))return json(res,{error:'Unknown store'},400);await start(s);return json(res,{ok:true})}
  if(u.pathname==='/api/remote/stop'){if(automation)return json(res,{error:'Riscatto automatico in corso'},409);await stop();return json(res,{ok:true})}

@@ -1,4 +1,4 @@
-# Game Auto Claimer — server edition 0.2.0
+# Game Auto Claimer — server edition 0.2.1
 
 Independent GPL-3.0 server edition of the original project, not the original extension. The original source remains unchanged.
 
@@ -21,3 +21,6 @@ Telegram settings, test message and persistent deduplication/retry queue for det
 
 ## 0.2.0 — experimental automatic claims
 Epic, Steam and GOG adapters reuse upstream code (see upstream/README.md). Enable each store and automatic claiming explicitly in the dashboard. Scheduled checks honor those settings; manual discovery does not claim. Browser automation connects via private loopback CDP to the existing sandboxed Chromium profile, and never handles CAPTCHA or consent automatically. Close manual noVNC sessions before scans; auto runs are exclusive and close the browser afterward. Epic requires a known zero-price active promotion and an unambiguous product CTA; checkout confirmation requires an explicit zero total and the upstream free-order label. Steam requires a -100% offer, a zero final price and the original free-license endpoint. GOG uses only its dedicated giveaway claim endpoint. Confirmations use a fresh ownership or giveaway-status check; ambiguous outcomes remain unconfirmed. Telegram reports discovered offers, confirmed claims and intervention/error states. Single profile/account per store; history is not account-scoped. Steam offers without dates are deduplicated by app ID. No live-account integration test has been performed; selectors can change and adapters fail closed. No Compose changes required; maintain sandbox and existing persistent volume.
+
+## 0.2.1
+Close Chromium via the loopback DevTools Browser.close command before terminating display processes; allow up to ten seconds for normal exit before signal fallback. Manual and automatic sessions share the same persistent profile and loopback-only debug configuration. Scans are deferred while manual browser sessions are open. Existing profile data is retained. Steam authentication persistence requires live validation; no cookie export or password handling is added.
