@@ -1,0 +1,13 @@
+{
+  "name": "game-auto-claimer-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node app.mjs"
+  },
+  "dependencies": {
+    "ws": "8.18.3"
+  }
+}

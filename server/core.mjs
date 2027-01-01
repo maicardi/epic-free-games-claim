@@ -1,0 +1,22 @@
+import {createHash,timingSafeEqual} from 'node:crypto';
+export const stores = {
+ epic:'https://store.epicgames.com/', steam:'https://store.steampowered.com/',
+ gog:'https://www.gog.com/', indiegala:'https://www.indiegala.com/',
+ prime:'https://gaming.amazon.com/', legacy:'https://legacygames.com/',
+ microsoft:'https://account.microsoft.com/', fab:'https://www.fab.com/'
+};
+export function authenticated(header,password){
+ const expected=Buffer.from('admin:'+password);
+ if(typeof header!=='string'||!header.startsWith('Basic ')) return false;
+ const received=Buffer.from(header.slice(6),'base64');
+ const hash=x=>createHash('sha256').update(x).digest();
+ return timingSafeEqual(hash(received),hash(expected));
+}
+export function normalizeFrequency(v){const n=Number(v); if(![1,6,12,24].includes(n)) throw Error('Invalid frequency');return n;}
+export function epicOffers(body,now=Date.now()){
+ return (body?.data?.Catalog?.searchStore?.elements??[]).flatMap(e=>{
+ const active=(e.promotions?.promotionalOffers??[]).flatMap(p=>p.promotionalOffers??[]).find(p=>p.discountSetting?.discountPercentage===0&&Date.parse(p.startDate)<=now&&Date.parse(p.endDate)>now);
+ if(!active||e.price?.totalPrice?.discountPrice!==0||!e.id)return [];
+ return [{id:e.id,title:String(e.title??e.id),end:active.endDate}];
+ });
+}
