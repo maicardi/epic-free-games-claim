@@ -4,7 +4,7 @@ import {translate,language,detailText,languages} from './i18n.mjs';
 import http from 'node:http';
 import {defaults,settings,publicSettings,offerMessage,sendTelegram} from './telegram.mjs';
 import {spawn} from 'node:child_process';
-import {mkdirSync,readFileSync,rmSync} from 'node:fs';
+import {mkdirSync,readFileSync,rmSync,statfsSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {preparePage,discoverStore,claimers,verifySession,inspectOffer,redeemLegacy} from './claims.mjs';
 import {STORE_NAMES,STORE_DEFAULTS,claimSettings,offerKey,confirmedMessage} from './claims-policy.mjs';
@@ -56,9 +56,9 @@ async function gracefulBrowserClose(p,profile){
   if(!/^\d+$/.test(port)||Number(port)>65535||!/^\/devtools\/browser\/[a-f0-9-]+$/i.test(path))throw Error('CDP not available');
   const ws=new WebSocket('ws://127.0.0.1:'+port+path);
   await new Promise(resolve=>{const timer=setTimeout(done,1500);function done(){clearTimeout(timer);ws.terminate();resolve()}ws.once('open',()=>ws.send(JSON.stringify({id:1,method:'Browser.close'})));ws.once('message',done);ws.once('error',done);ws.once('close',done)});
-  if(await waitExit(p,10000)){console.info('Chromium closed normally');return}
+  if(await waitExit(p,10000)){console.info('Chromium closed normally');log('browser','Chromium closed normally');return}
  }catch{console.warn('Chromium graceful close unavailable')}
- console.warn('Chromium shutdown fallback');await terminate(p);
+ console.warn('Chromium shutdown fallback');log('warning','Chromium shutdown fallback');await terminate(p);
 }
 function stop(){
  if(stopping)return stopping;
@@ -79,9 +79,12 @@ async function start(store,auto=false){
  launch('x11vnc',['-display',':99','-localhost','-rfbport','5900','-forever','-shared','-nopw']);
  launch('websockify',['127.0.0.1:6081','127.0.0.1:5900']);
  const debugArgs=['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0'];
+ let shmBytes=0;try{const s=statfsSync('/dev/shm');shmBytes=s.bsize*s.bavail}catch{}
+ const shmArgs=shmBytes>=128*1024*1024?[]:['--disable-dev-shm-usage'];
+ log('browser',store+' · /dev/shm available: '+Math.round(shmBytes/1048576)+' MiB · '+(shmArgs.length?'temporary files':'shared memory'));
  rmSync(profile+'/DevToolsActivePort',{force:true});
  browserProfile=profile;
- browserProcess=launch('chromium',['--no-first-run','--disable-dev-shm-usage','--user-data-dir='+profile,'--start-maximized',...debugArgs,auto?'about:blank':stores[store]]);
+ browserProcess=launch('chromium',['--no-first-run',...shmArgs,'--user-data-dir='+profile,'--start-maximized',...debugArgs,auto?'about:blank':stores[store]]);
  log('remote','Opened '+store+' ('+(auto?'automatic':'manual')+')');
  }catch(e){await stop();throw e}finally{starting=false}
 }
@@ -140,11 +143,12 @@ function recordObservation(store,o,r){
  return state;
 }
 async function inspectOffers(page,store,offers,login){
- const eligible=[];
+ const eligible=[];let blocked=null;
  for(const o of offers){
  if(shuttingDown)break;
  tasks.line('task.inspect',{title:o.title});
- let r;try{r=login===false?{state:'login'}:await inspectOffer(page,store,o)}catch{r={state:'unknown'}}
+ let r;try{r=blocked|| (login===false?{state:'login'}:await inspectOffer(page,store,o))}catch{r={state:'unknown'}}
+ if(store==='epic'&&['manual','login'].includes(r.state)&&!blocked){blocked=r;eligible.length=0;setHealth(store,r.state,r.detail||'Autenticazione richiesta');noticeIssue(store,r.state,r.detail||'Autenticazione richiesta')}
  const state=recordObservation(store,o,r);tasks.line('task.result',{title:o.title,state},['unknown','manual','login','not-free'].includes(state)?'warning':'info');
  if(state==='available'||(store==='indiegala'&&state==='unknown'&&login===true))eligible.push({...o,state});
  }
@@ -199,7 +203,7 @@ async function scan(doClaims=true,scheduled=false,id=null){
      const offers=saveOffers(store,await epicDiscovery());
      if(offers.length){
       if(remote||stopping||starting){setHealth(store,'deferred','Browser occupato: chiudere la sessione manuale');continue}
-      await withStoreBrowser(store,async page=>{const r=await inspectSession(page,store,true);const eligible=await inspectOffers(page,store,offers,r.state==='login'?false:r.state==='connected'?true:null);if(r.state==='connected'&&doClaims&&config[store].auto)await runClaims(page,store,eligible);else if(['login','manual'].includes(r.state))noticeIssue(store,r.state,r.detail)});
+      await withStoreBrowser(store,async page=>{const r=await inspectSession(page,store,true);if(r.state!=='connected'){for(const o of offers){recordObservation(store,o,{state:r.state,detail:r.detail});tasks.line('task.result',{title:o.title,state:r.state},'warning')}if(['login','manual'].includes(r.state))noticeIssue(store,r.state,r.detail);return}const eligible=await inspectOffers(page,store,offers,true);if(doClaims&&config[store].auto)await runClaims(page,store,eligible)});
      }
     }else if(store==='legacy'){
      const offers=saveOffers(store,db.prepare("SELECT id,title,url,created_at FROM activation_codes WHERE platform='Legacy' AND state='code'").all());
@@ -223,7 +227,7 @@ async function scan(doClaims=true,scheduled=false,id=null){
   }
  }catch(e){tasks.line('Errore',{},'error');throw e}finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';tasks.line('task.end');tasks.finish();const summary=cycleSummary;cycleSummary=null;if(summary&&id){try{const s=telegram();if(s.enabled&&s.summary){const task=tasks.get(id);const next=Number(get('lastScan','0'))+Number(get('frequency','6'))*3600000;enqueue('summary:'+id,'summary',summaryMessage(summary.snapshot(),task,next,s.language));}}catch{log('error','Telegram: summary generation failed')}}void flushNotifications()}
 }
-const status=()=>({version:'0.2.7',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.8',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0')) >=Number(get('frequency','6'))*3600000)beginScan(true,true)},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};

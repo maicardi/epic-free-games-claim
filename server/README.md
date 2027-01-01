@@ -42,3 +42,6 @@ Allow HTTPS offer links for IndieGala, regional Prime Gaming / Luna and Legacy G
 
 ## 0.2.7
 Independent Telegram summary enabled by default for scheduled cycles only, including zero-offer cycles. Counts derive from per-cycle observations and claim outcomes, not historical totals. Summaries use the persistent outbox and configured language. Next scan time is an estimate based on completion and current interval. Interrupted processes cannot produce a completed-cycle report. No Compose changes.
+
+## 0.2.8
+Fix missing Portuguese summary label. Stop Epic product navigation and claiming when a session verification or product inspection encounters a security challenge or sign-in requirement; leave manual verification to the user. Respect Docker shared-memory allocation when at least 128 MiB is available; retain fallback for smaller deployments. Log shared-memory mode and graceful browser shutdown outcome without cookies, tokens or page contents. This is a compatibility and diagnostics change, not a guarantee of acceptance by Cloudflare. No Compose changes.
