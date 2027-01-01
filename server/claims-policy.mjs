@@ -1,3 +1,4 @@
+import {translate} from './i18n.mjs';
 export const STORE_NAMES={epic:'Epic Games',steam:'Steam',gog:'GOG'};
 export const STORE_DEFAULTS={epic:{enabled:true,auto:false},steam:{enabled:false,auto:false},gog:{enabled:false,auto:false}};
 export function claimSettings(input,old=STORE_DEFAULTS){
@@ -8,5 +9,5 @@ export function normalizeEpicProduct(url){
  try{const u=new URL(url);if(u.origin!=='https://store.epicgames.com')return null;const m=u.pathname.match(/^\/(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?\/)?p\/([a-zA-Z0-9_-]+)\/?$/);return m?'https://store.epicgames.com/en-US/p/'+m[1]+'?lang=en-US':null}catch{return null}
 }
 export function offerKey(store,o){return store+':offer:'+o.id+':'+(o.end||'unknown')}
-export function confirmedMessage(store,o){return '✅ '+STORE_NAMES[store]+' — Gioco riscattato\n'+o.title+'\nImporto pagato: 0,00\nAggiunto alla libreria.\n'+(o.url||'')}
+export function confirmedMessage(store,o,lang='it'){const t=k=>translate(lang,k);return ['✅ '+STORE_NAMES[store]+' — '+t('Gioco riscattato'),o.title,t('Importo pagato: 0,00'),t('Aggiunto alla libreria.'),o.url||''].join('\n')}
 export function result(state,detail=''){return {state,detail}}

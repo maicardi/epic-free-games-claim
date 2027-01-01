@@ -1,15 +1,17 @@
-export const defaults={enabled:false,token:'',chat:'',offers:true,claimed:true,errors:true,login:true};
+import {translate,language,languages} from './i18n.mjs';
+export const defaults={enabled:false,token:'',chat:'',offers:true,claimed:true,errors:true,login:true,language:'it'};
 export function settings(input,old=defaults){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Configurazione non valida');
  const token=input.token===''||input.token===undefined?old.token:String(input.token).trim();
  const chat=String(input.chat??old.chat).trim();
  if(token&&!/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token))throw Error('Token Telegram non valido');
  if(chat&&!/^-?\d{1,20}$/.test(chat))throw Error('Chat ID numerico non valido');
- const s={token,chat};for(const k of ['enabled','offers','claimed','errors','login'])s[k]=input[k]===undefined?old[k]:input[k]===true;
+ if(input.language!==undefined&&!languages.includes(input.language))throw Error('Lingua non supportata');
+ const s={token,chat,language:language(input.language??old.language,'it')};for(const k of ['enabled','offers','claimed','errors','login'])s[k]=input[k]===undefined?old[k]:input[k]===true;
  if(s.enabled&&(!token||!chat))throw Error('Token e Chat ID obbligatori');return s;
 }
 export function publicSettings(s){const {token,...rest}=s;return {...rest,hasToken:!!token}}
-export function offerMessage(o,store='epic'){const names={epic:'Epic Games',steam:'Steam',gog:'GOG'};return ['🎮 '+(names[store]||store)+' — Nuova offerta',o.title,'Prezzo: GRATIS',o.end?'Scadenza: '+new Date(o.end).toLocaleString('it-IT',{timeZone:'Europe/Rome'}):'Scadenza: non comunicata',o.url||''].join('\n').slice(0,4000)}
+export function offerMessage(o,store='epic',lang='it'){const names={epic:'Epic Games',steam:'Steam',gog:'GOG'};const t=k=>translate(lang,k);return ['🎮 '+(names[store]||store)+' — '+t('Nuova offerta'),o.title,t('Prezzo: GRATIS'),o.end?t('Scadenza: ')+new Date(o.end).toLocaleString(language(lang),{timeZone:process.env.TZ||'UTC'}):t('Scadenza: non comunicata'),o.url||''].join('\n').slice(0,4000)}
 export async function sendTelegram(s,text,photo,fetcher=fetch){
  if(!s.token||!s.chat)throw Error('Telegram non configurato');
  async function send(method,body){let r;try{r=await fetcher('https://api.telegram.org/bot'+s.token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:s.chat,...body}),signal:AbortSignal.timeout(12000)});}catch{throw Error('Connessione Telegram non riuscita')}

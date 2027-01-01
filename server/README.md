@@ -27,3 +27,6 @@ Close Chromium via the loopback DevTools Browser.close command before terminatin
 
 ## 0.2.2
 Dashboard redesign with responsive aligned store table, light/dark theme, and separate persistent session verification timestamps. Opening the dashboard only reads SQLite; no browser is launched. Verify explicitly per store or close a manual session from the dashboard to inspect the existing browser before shutdown. Epic public offer discovery alone cannot verify authentication. Session state is last observed, not a live guarantee. The previous store-health session results are migrated where available.
+
+## 0.2.3
+Six local JSON dictionaries (Italian, English, French, German, Spanish, Portuguese). UI language defaults to browser preference, with English fallback, and persists per browser. Telegram language is independent and defaults to Italian for existing configurations. New notifications use the selected language; previously queued messages and historical raw diagnostic logs retain their original text. Unmapped technical diagnostics are shown verbatim. Last operation is persisted separately from session verification, including offer counts and claim outcomes. No Compose changes.

@@ -1,3 +1,4 @@
+import {translate,language,detailText,languages} from './i18n.mjs';
 import http from 'node:http';
 import {defaults,settings,publicSettings,offerMessage,sendTelegram} from './telegram.mjs';
 import {spawn} from 'node:child_process';
@@ -33,6 +34,8 @@ async function flushNotifications(){
 async function readJson(req){let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>8192)throw Error('Richiesta troppo grande')}return JSON.parse(body||'{}')}
 db.exec("CREATE TABLE IF NOT EXISTS store_offers(store TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,end TEXT,url TEXT,photo TEXT,PRIMARY KEY(store,id));CREATE TABLE IF NOT EXISTS claim_states(store TEXT NOT NULL,offer_id TEXT NOT NULL,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(store,offer_id));CREATE TABLE IF NOT EXISTS store_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
 if(get('offersMigrated','0')==='0'){db.exec("INSERT OR IGNORE INTO store_offers(store,id,title,end) SELECT 'epic',id,title,end FROM offers");set('offersMigrated','1')}
+db.exec("CREATE TABLE IF NOT EXISTS store_operations(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT NOT NULL,updated_at TEXT NOT NULL)");
+function operation(store,state,detail){db.prepare('INSERT OR REPLACE INTO store_operations VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString())}
 const configuration=()=>claimSettings(JSON.parse(get('claimSettings','{}')),STORE_DEFAULTS);
 db.exec("CREATE TABLE IF NOT EXISTS session_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
 db.exec("INSERT OR IGNORE INTO session_health SELECT store,state,detail,updated_at FROM store_health WHERE state IN ('connected','login','manual')");
@@ -106,22 +109,23 @@ async function withStoreBrowser(store,work){
  }
 }
 function setHealth(store,state,detail){
+ if(['error','warning','deferred'].includes(state))operation(store,state,detail);
  if(['connected','login','manual'].includes(state))setSession(store,state,detail);
  db.prepare('INSERT OR REPLACE INTO store_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString());
 }
 function noticeIssue(store,state,detail){
  const s=telegram(),kind=state==='login'||state==='manual'?'login':'errors';
- if(s.enabled&&s[kind])enqueue(store+':issue:'+state+':'+new Date().toISOString().slice(0,10),kind,'⚠️ '+STORE_NAMES[store]+' — '+detail+'\nApri il pannello per verificare la sessione noVNC.');
+ if(s.enabled&&s[kind])enqueue(store+':issue:'+state+':'+new Date().toISOString().slice(0,10),kind,'⚠️ '+STORE_NAMES[store]+' — '+translate(s.language,kind==='login'?'Intervento richiesto':'Errori di riscatto')+'\n'+detailText(s.language,detail)+'\n'+translate(s.language,'Apri il pannello per verificare la sessione noVNC.'));
 }
 function saveOffers(store,offers){
  const unique=[...new Map(offers.filter(o=>o&&o.id&&o.title).map(o=>[String(o.id),{...o,id:String(o.id)}])).values()];
  db.exec('BEGIN');try{
  db.prepare('DELETE FROM store_offers WHERE store=?').run(store);
  for(const o of unique)db.prepare('INSERT INTO store_offers VALUES(?,?,?,?,?,?)').run(store,o.id,o.title,o.end??null,o.url??null,o.photo??null);
- const s=telegram();if(s.enabled&&s.offers)for(const o of unique)enqueue(offerKey(store,o),'offers',offerMessage(o,store),o.photo??null);
+ const s=telegram();if(s.enabled&&s.offers)for(const o of unique)enqueue(offerKey(store,o),'offers',offerMessage(o,store,s.language),o.photo??null);
  db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e}
- log('scan',STORE_NAMES[store]+': '+unique.length+' offerte rilevate');return unique;
+ operation(store,'scan',unique.length+' offerte rilevate');log('scan',STORE_NAMES[store]+': '+unique.length+' offerte rilevate');return unique;
 }
 function recordClaim(store,o,r){
  const now=new Date().toISOString();
@@ -129,10 +133,11 @@ function recordClaim(store,o,r){
   db.prepare('INSERT OR REPLACE INTO claim_states VALUES(?,?,?,?,?)').run(store,o.id,r.state,r.detail||'',now);
   if(r.state==='claimed'){
    const inserted=db.prepare('INSERT OR IGNORE INTO claim_history VALUES(?,?,?,?)').run(store,o.id,o.title,now);
-   const s=telegram();if(inserted.changes&&s.enabled&&s.claimed)enqueue(store+':claimed:'+o.id,'claimed',confirmedMessage(store,o),o.photo??null);
+   const s=telegram();if(inserted.changes&&s.enabled&&s.claimed)enqueue(store+':claimed:'+o.id,'claimed',confirmedMessage(store,o,s.language),o.photo??null);
   }
   db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e}
+ operation(store,r.state,r.detail||'');
  log(r.state==='claimed'?'claimed':r.state==='owned'?'owned':'claim',STORE_NAMES[store]+' · '+o.title+' · '+r.state+(r.detail?' — '+r.detail:''));
 }
 async function runClaims(page,store,offers){
@@ -182,7 +187,7 @@ async function scan(doClaims=true){
   }
  }finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';void flushNotifications()}
 }
-const status=()=>({version:'0.2.2',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.3',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)void scan()},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
@@ -196,7 +201,7 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='POST'){
  if(!sameOrigin(req))return json(res,{error:'Origin rejected'},403);
  if(u.pathname==='/api/telegram'){const next=settings(await readJson(req),telegram());set('telegram',JSON.stringify(next));return json(res,publicSettings(next))}
- if(u.pathname==='/api/telegram/test'){await sendTelegram(telegram(),'✅ Game Auto Claimer — Notifica di prova');return json(res,{ok:true})}
+ if(u.pathname==='/api/telegram/test'){await sendTelegram(telegram(),'✅ Game Auto Claimer — '+translate(telegram().language,'Notifica di prova'));return json(res,{ok:true})}
  if(u.pathname==='/api/store-settings'){const next=claimSettings(await readJson(req),configuration());set('claimSettings',JSON.stringify(next));return json(res,next)}
  if(u.pathname==='/api/scan'){if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima del controllo'},409);void scan(u.searchParams.get('claim')==='1');return json(res,{ok:true})}
  if(u.pathname==='/api/frequency'){set('frequency',normalizeFrequency(u.searchParams.get('hours')));return json(res,{ok:true})}
@@ -221,6 +226,7 @@ const server=http.createServer(async(req,res)=>{
  return json(res,{error:'Not found'},404);
  }
  if(req.method!=='GET')return json(res,{error:'Method not allowed'},405);
+ if(u.pathname.startsWith('/locales/')){const m=u.pathname.match(/^\/locales\/([a-z]{2})\.json$/);if(!m||!languages.includes(m[1]))return json(res,{error:'Not found'},404);res.setHeader('Content-Type','application/json; charset=utf-8');res.end(readFileSync(new URL('./locales/'+m[1]+'.json',import.meta.url)));return}
  if(u.pathname==='/api/telegram')return json(res,publicSettings(telegram()));
  if(u.pathname==='/api/store-settings')return json(res,configuration());
  if(u.pathname==='/api/status')return json(res,status());
