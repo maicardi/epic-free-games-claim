@@ -1,3 +1,4 @@
+import {createTasks} from './task.mjs';
 import {translate,language,detailText,languages} from './i18n.mjs';
 import http from 'node:http';
 import {defaults,settings,publicSettings,offerMessage,sendTelegram} from './telegram.mjs';
@@ -18,6 +19,7 @@ const db=new DatabaseSync(data+'/state.db');
 db.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at TEXT,kind TEXT,message TEXT);CREATE TABLE IF NOT EXISTS offers(id TEXT PRIMARY KEY,title TEXT,end TEXT)");
 const get=(k,d)=>db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value??d;
 const set=(k,v)=>db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k,String(v));
+const tasks=createTasks();
 const log=(k,m)=>db.prepare('INSERT INTO events(at,kind,message) VALUES(?,?,?)').run(new Date().toISOString(),k,m);
 db.exec("CREATE TABLE IF NOT EXISTS notification_outbox (id TEXT PRIMARY KEY,kind TEXT NOT NULL,text TEXT NOT NULL,photo TEXT,sent INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS claim_history (store TEXT NOT NULL,offer_id TEXT NOT NULL,title TEXT NOT NULL,confirmed_at TEXT NOT NULL,PRIMARY KEY(store,offer_id))");
 const telegram=()=>({...defaults,...JSON.parse(get('telegram','{}'))});
@@ -40,7 +42,7 @@ function operation(store,state,detail){db.prepare('INSERT OR REPLACE INTO store_
 const configuration=()=>claimSettings(JSON.parse(get('claimSettings','{}')),STORE_DEFAULTS);
 db.exec("CREATE TABLE IF NOT EXISTS session_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
 db.exec("INSERT OR IGNORE INTO session_health SELECT store,state,detail,updated_at FROM store_health WHERE state IN ('connected','login','manual')");
-function setSession(store,state,detail){db.prepare('INSERT OR REPLACE INTO session_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString())}
+function setSession(store,state,detail){tasks.line('task.session',{store:STORE_NAMES[store]||store,state},state==='connected'?'info':'warning');db.prepare('INSERT OR REPLACE INTO session_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString())}
 let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa',browserProfile=null,browserProcess=null;
 function exited(p){return !p?.pid||p.exitCode!==null||p.signalCode!==null}
 async function waitExit(p,ms){if(exited(p))return true;return new Promise(resolve=>{let timer;const done=ok=>{clearTimeout(timer);p.removeListener('exit',onExit);resolve(ok)};const onExit=()=>done(true);p.once('exit',onExit);timer=setTimeout(()=>done(false),ms);if(exited(p))done(true)})}
@@ -96,7 +98,7 @@ async function inspectSession(page,store,navigate=false){
 }
 async function withStoreBrowser(store,work){
  if(remote||starting||stopping||shuttingDown)throw Error('Browser occupato da una sessione manuale');
- automation=true;let browser;
+ automation=true;let browser;tasks.line('task.browser.start',{store:STORE_NAMES[store]||store});
  try{
   await start(store,true);
   browser=await connectProfile(store);
@@ -104,12 +106,12 @@ async function withStoreBrowser(store,work){
   const page=context.pages()[0]||await context.newPage();await preparePage(page);
   return await work(page);
  }finally{
-  await stop();
+  await stop();tasks.line('task.browser.stop',{store:STORE_NAMES[store]||store});
   if(browser)await browser.close().catch(()=>{});
   automation=false;
  }
 }
-function setHealth(store,state,detail){
+function setHealth(store,state,detail){if(['error','warning','deferred'].includes(state))tasks.line('task.detail',{store:STORE_NAMES[store],detail},state==='error'?'error':'warning');
  if(['error','warning','deferred'].includes(state))operation(store,state,detail);
  if(['connected','login','manual'].includes(state))setSession(store,state,detail);
  db.prepare('INSERT OR REPLACE INTO store_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString());
@@ -126,7 +128,7 @@ function saveOffers(store,offers){
  
  db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e}
- operation(store,'scan',unique.length+' offerte rilevate');log('scan',STORE_NAMES[store]+': '+unique.length+' offerte rilevate');return unique;
+ tasks.line('task.offers',{store:STORE_NAMES[store],n:unique.length});operation(store,'scan',unique.length+' offerte rilevate');log('scan',STORE_NAMES[store]+': '+unique.length+' offerte rilevate');return unique;
 }
 function recordObservation(store,o,r){
  const old=db.prepare('SELECT state FROM claim_states WHERE store=? AND offer_id=?').get(store,o.id);
@@ -139,13 +141,14 @@ async function inspectOffers(page,store,offers,login){
  const eligible=[];
  for(const o of offers){
  if(shuttingDown)break;
+ tasks.line('task.inspect',{title:o.title});
  let r;try{r=login===false?{state:'login'}:await inspectOffer(page,store,o)}catch{r={state:'unknown'}}
- const state=recordObservation(store,o,r);
+ const state=recordObservation(store,o,r);tasks.line('task.result',{title:o.title,state},['unknown','manual','login','not-free'].includes(state)?'warning':'info');
  if(state==='available'||(store==='indiegala'&&state==='unknown'&&login===true))eligible.push({...o,state});
  }
  return eligible;
 }
-function recordClaim(store,o,r){
+function recordClaim(store,o,r){tasks.line('task.result',{title:o.title,state:r.state},['unknown','manual','login','not-free'].includes(r.state)?'warning':'info');
  const now=new Date().toISOString();
  db.exec('BEGIN');try{
   db.prepare('INSERT OR REPLACE INTO claim_states VALUES(?,?,?,?,?)').run(store,o.id,r.state,r.detail||'',now);
@@ -167,7 +170,7 @@ async function runClaims(page,store,offers){
   if(shuttingDown||!configuration()[store].auto||!remote)break;
   if(store==='prime'&&db.prepare('SELECT id FROM activation_codes WHERE id=?').get(o.id))continue;
   if(o.end&&Date.parse(o.end)<=Date.now())continue;
-  stage='Riscatto '+STORE_NAMES[store]+' · '+o.title;
+  stage='Riscatto '+STORE_NAMES[store]+' · '+o.title;tasks.line('task.claim',{title:o.title});
   let r;try{r=await claimers[store](page,o)}catch{r={state:'unknown',detail:'Procedura interrotta o risposta non verificabile'}}
   recordClaim(store,o,r);
   if(r.state==='login'||r.state==='manual'){setHealth(store,r.state,r.detail);noticeIssue(store,r.state,r.detail);break}
@@ -181,13 +184,14 @@ async function epicDiscovery(){
  if(!r.ok)throw Error('HTTP '+r.status);const body=await r.json();if(!Array.isArray(body?.data?.Catalog?.searchStore?.elements))throw Error('Risposta Epic non riconosciuta');
  return epicOffers(body);
 }
+function beginScan(doClaims=true){if(busy||shuttingDown||remote||starting||stopping)return null;const id=tasks.start(doClaims?'claim':'scan');busy=true;void scan(doClaims).catch(()=>{tasks.line('Errore',{},'error');tasks.finish(true);busy=false});return id}
 async function scan(doClaims=true){
- if(busy||shuttingDown||remote||starting||stopping)return;busy=true;const config=configuration();
+ const config=configuration();tasks.line('task.start');
  try{
   for(const store of Object.keys(config)){
    if(shuttingDown)break;
    if(!config[store].enabled)continue;
-   stage='Controllo '+STORE_NAMES[store];
+   stage='Controllo '+STORE_NAMES[store];tasks.line('task.store',{store:STORE_NAMES[store]});
    try{
     if(store==='epic'){
      const offers=saveOffers(store,await epicDiscovery());
@@ -215,11 +219,11 @@ async function scan(doClaims=true){
    }catch(e){if(store==='epic'){for(const o of db.prepare("SELECT * FROM store_offers WHERE store='epic'").all())recordObservation(store,o,{state:'unknown'})}const detail=String(e?.message||'Errore store').replace(/https?:\/\/\S+/g,'[URL]').slice(0,180);setHealth(store,'error',detail);noticeIssue(store,'error',detail);log('error',STORE_NAMES[store]+': '+detail)}
    void flushNotifications();
   }
- }finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';void flushNotifications()}
+ }catch(e){tasks.line('Errore',{},'error');throw e}finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';tasks.line('task.end');tasks.finish();void flushNotifications()}
 }
-const status=()=>({version:'0.2.4',stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.5',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
-const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)void scan()},30000);
+const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)beginScan()},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
 function sameOrigin(req){try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}}
 const server=http.createServer(async(req,res)=>{
@@ -234,7 +238,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/telegram/test'){await sendTelegram(telegram(),'✅ Game Auto Claimer — '+translate(telegram().language,'Notifica di prova'));return json(res,{ok:true})}
  if(u.pathname==='/api/legacy-email'){const v=await readJson(req);const email=String(v.email??'').trim();if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json(res,{error:'Email Legacy non valida'},400);set('legacyEmail',email);return json(res,{ok:true})}
  if(u.pathname==='/api/store-settings'){const next=claimSettings(await readJson(req),configuration());set('claimSettings',JSON.stringify(next));return json(res,next)}
- if(u.pathname==='/api/scan'){if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima del controllo'},409);void scan(u.searchParams.get('claim')==='1');return json(res,{ok:true})}
+ if(u.pathname==='/api/scan'){if(busy||remote||starting||stopping)return json(res,{error:'Chiudi la sessione browser prima del controllo'},409);const id=beginScan(u.searchParams.get('claim')==='1');return id?json(res,{ok:true,id}):json(res,{error:'Operazione in corso'},409)}
  if(u.pathname==='/api/frequency'){set('frequency',normalizeFrequency(u.searchParams.get('hours')));return json(res,{ok:true})}
  if(u.pathname==='/api/remote/start'){if(busy||automation)return json(res,{error:'Controllo in corso'},409);const s=u.searchParams.get('store');if(!Object.hasOwn(stores,s))return json(res,{error:'Unknown store'},400);await start(s);return json(res,{ok:true})}
  if(u.pathname==='/api/session/check'){
@@ -262,6 +266,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/legacy-email')return json(res,{email:get('legacyEmail','')});
  if(u.pathname==='/api/code'){const code=db.prepare('SELECT code FROM activation_codes WHERE id=?').get(u.searchParams.get('id'));return json(res,code||{error:'Not found'},code?200:404)}
  if(u.pathname==='/api/store-settings')return json(res,configuration());
+ if(u.pathname==='/api/task'){const task=tasks.get(u.searchParams.get('id'));return json(res,task||{error:'Not found'},task?200:404)}
  if(u.pathname==='/api/status')return json(res,status());
  if(u.pathname==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(readFileSync(new URL('./index.html',import.meta.url)));return}
  if(u.pathname.startsWith('/novnc/')){
