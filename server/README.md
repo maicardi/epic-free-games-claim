@@ -36,3 +36,6 @@ Read-only ownership checks before automatic claims; offer notifications include 
 
 ## 0.2.5
 Fix missing-date translator shadowing. Manual scans and claims expose a task ID with live structured progress and final warning/error status, presented in a modal. Recent task logs are bounded and held in memory; persistent activity remains in SQLite. Remote login displays launch feedback and a direct noVNC link. No Compose changes.
+
+## 0.2.6
+Allow HTTPS offer links for IndieGala, regional Prime Gaming / Luna and Legacy Games domains in the dashboard. Retain the exact hostname allowlist and reject embedded credentials.
