@@ -1,5 +1,5 @@
 import {translate,language,languages} from './i18n.mjs';
-export const defaults={enabled:false,token:'',chat:'',offers:true,claimed:true,errors:true,login:true,language:'it'};
+export const defaults={enabled:false,token:'',chat:'',offers:true,claimed:true,errors:true,login:true,summary:true,language:'it'};
 export function settings(input,old=defaults){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Configurazione non valida');
  const token=input.token===''||input.token===undefined?old.token:String(input.token).trim();
@@ -7,7 +7,7 @@ export function settings(input,old=defaults){
  if(token&&!/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token))throw Error('Token Telegram non valido');
  if(chat&&!/^-?\d{1,20}$/.test(chat))throw Error('Chat ID numerico non valido');
  if(input.language!==undefined&&!languages.includes(input.language))throw Error('Lingua non supportata');
- const s={token,chat,language:language(input.language??old.language,'it')};for(const k of ['enabled','offers','claimed','errors','login'])s[k]=input[k]===undefined?old[k]:input[k]===true;
+ const s={token,chat,language:language(input.language??old.language,'it')};for(const k of ['enabled','offers','claimed','errors','login','summary'])s[k]=input[k]===undefined?(old[k]??defaults[k]):input[k]===true;
  if(s.enabled&&(!token||!chat))throw Error('Token e Chat ID obbligatori');return s;
 }
 export function publicSettings(s){const {token,...rest}=s;return {...rest,hasToken:!!token}}

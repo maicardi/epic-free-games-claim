@@ -149,5 +149,15 @@
   "task.connection": "Stato finale non verificato",
   "task.remote.open": "Avvio della sessione remota…",
   "task.remote.ready": "Sessione avviata. Apri noVNC per accedere allo store.",
-  "task.remote.failed": "Sessione remota non disponibile"
+  "task.remote.failed": "Sessione remota non disponibile",
+  "Riepilogo automatico": "Automatic summary",
+  "summary.title": "Riepilogo automatico",
+  "summary.unavailable": "Offerte non verificate",
+  "summary.new": "Nuovo:",
+  "summary.empty": "Nessuno store abilitato",
+  "summary.total": "Totale operazione",
+  "summary.claims": "Nuovi riscatti",
+  "summary.codes": "Nuovi codici",
+  "summary.duration": "Durata",
+  "summary.next": "Prossimo controllo previsto"
 }

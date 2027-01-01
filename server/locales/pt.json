@@ -149,5 +149,14 @@
   "task.connection": "Estado final não verificado",
   "task.remote.open": "A iniciar sessão remota…",
   "task.remote.ready": "Sessão iniciada. Abra o noVNC para iniciar sessão.",
-  "task.remote.failed": "Sessão remota indisponível"
+  "task.remote.failed": "Sessão remota indisponível",
+  "summary.title": "Resumo automático",
+  "summary.unavailable": "Ofertas não verificadas",
+  "summary.new": "Novo:",
+  "summary.empty": "Nenhuma loja ativada",
+  "summary.total": "Total da operação",
+  "summary.claims": "Novos resgates",
+  "summary.codes": "Novos códigos",
+  "summary.duration": "Duração",
+  "summary.next": "Próxima verificação prevista"
 }

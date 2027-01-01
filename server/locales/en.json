@@ -149,5 +149,15 @@
   "task.connection": "Final status not verified",
   "task.remote.open": "Starting remote session…",
   "task.remote.ready": "Session started. Open noVNC to sign in.",
-  "task.remote.failed": "Remote session unavailable"
+  "task.remote.failed": "Remote session unavailable",
+  "Riepilogo automatico": "Récapitulatif automatique",
+  "summary.title": "Automatic summary",
+  "summary.unavailable": "Offers not verified",
+  "summary.new": "New:",
+  "summary.empty": "No enabled stores",
+  "summary.total": "Operation totals",
+  "summary.claims": "New claims",
+  "summary.codes": "New codes",
+  "summary.duration": "Duration",
+  "summary.next": "Next scheduled check"
 }

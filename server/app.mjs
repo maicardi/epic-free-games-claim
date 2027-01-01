@@ -1,3 +1,4 @@
+import {createSummary,summaryMessage} from './summary.mjs';
 import {createTasks} from './task.mjs';
 import {translate,language,detailText,languages} from './i18n.mjs';
 import http from 'node:http';
@@ -20,6 +21,7 @@ db.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);CR
 const get=(k,d)=>db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value??d;
 const set=(k,v)=>db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k,String(v));
 const tasks=createTasks();
+let cycleSummary=null;
 const log=(k,m)=>db.prepare('INSERT INTO events(at,kind,message) VALUES(?,?,?)').run(new Date().toISOString(),k,m);
 db.exec("CREATE TABLE IF NOT EXISTS notification_outbox (id TEXT PRIMARY KEY,kind TEXT NOT NULL,text TEXT NOT NULL,photo TEXT,sent INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS claim_history (store TEXT NOT NULL,offer_id TEXT NOT NULL,title TEXT NOT NULL,confirmed_at TEXT NOT NULL,PRIMARY KEY(store,offer_id))");
 const telegram=()=>({...defaults,...JSON.parse(get('telegram','{}'))});
@@ -42,7 +44,7 @@ function operation(store,state,detail){db.prepare('INSERT OR REPLACE INTO store_
 const configuration=()=>claimSettings(JSON.parse(get('claimSettings','{}')),STORE_DEFAULTS);
 db.exec("CREATE TABLE IF NOT EXISTS session_health(store TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT,updated_at TEXT NOT NULL)");
 db.exec("INSERT OR IGNORE INTO session_health SELECT store,state,detail,updated_at FROM store_health WHERE state IN ('connected','login','manual')");
-function setSession(store,state,detail){tasks.line('task.session',{store:STORE_NAMES[store]||store,state},state==='connected'?'info':'warning');db.prepare('INSERT OR REPLACE INTO session_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString())}
+function setSession(store,state,detail){if(state!=='connected')cycleSummary?.issue(store,state);tasks.line('task.session',{store:STORE_NAMES[store]||store,state},state==='connected'?'info':'warning');db.prepare('INSERT OR REPLACE INTO session_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString())}
 let children=[],remote=null,busy=false,stopping=null,starting=false,shuttingDown=false,automation=false,stage='In attesa',browserProfile=null,browserProcess=null;
 function exited(p){return !p?.pid||p.exitCode!==null||p.signalCode!==null}
 async function waitExit(p,ms){if(exited(p))return true;return new Promise(resolve=>{let timer;const done=ok=>{clearTimeout(timer);p.removeListener('exit',onExit);resolve(ok)};const onExit=()=>done(true);p.once('exit',onExit);timer=setTimeout(()=>done(false),ms);if(exited(p))done(true)})}
@@ -111,7 +113,7 @@ async function withStoreBrowser(store,work){
   automation=false;
  }
 }
-function setHealth(store,state,detail){if(['error','warning','deferred'].includes(state))tasks.line('task.detail',{store:STORE_NAMES[store],detail},state==='error'?'error':'warning');
+function setHealth(store,state,detail){if(['error','warning','deferred','login','manual','unknown'].includes(state))cycleSummary?.issue(store,state);if(['error','warning','deferred'].includes(state))tasks.line('task.detail',{store:STORE_NAMES[store],detail},state==='error'?'error':'warning');
  if(['error','warning','deferred'].includes(state))operation(store,state,detail);
  if(['connected','login','manual'].includes(state))setSession(store,state,detail);
  db.prepare('INSERT OR REPLACE INTO store_health VALUES(?,?,?,?)').run(store,state,detail,new Date().toISOString());
@@ -128,13 +130,13 @@ function saveOffers(store,offers){
  
  db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e}
- tasks.line('task.offers',{store:STORE_NAMES[store],n:unique.length});operation(store,'scan',unique.length+' offerte rilevate');log('scan',STORE_NAMES[store]+': '+unique.length+' offerte rilevate');return unique;
+ cycleSummary?.offers(store,unique.length);tasks.line('task.offers',{store:STORE_NAMES[store],n:unique.length});operation(store,'scan',unique.length+' offerte rilevate');log('scan',STORE_NAMES[store]+': '+unique.length+' offerte rilevate');return unique;
 }
 function recordObservation(store,o,r){
  const old=db.prepare('SELECT state FROM claim_states WHERE store=? AND offer_id=?').get(store,o.id);
  if(!(['claimed','code'].includes(old?.state)&&['owned','collected','unknown','available'].includes(r.state)))db.prepare('INSERT OR REPLACE INTO claim_states VALUES(?,?,?,?,?)').run(store,o.id,r.state,r.detail||'',new Date().toISOString());
  const state=db.prepare('SELECT state FROM claim_states WHERE store=? AND offer_id=?').get(store,o.id)?.state||r.state;
- const s=telegram();if(s.enabled&&s.offers)enqueue(offerKey(store,o),'offers',offerMessage({...o,state},store,s.language),o.photo??null);
+ cycleSummary?.observe(store,o.id,state);const s=telegram();if(s.enabled&&s.offers)enqueue(offerKey(store,o),'offers',offerMessage({...o,state},store,s.language),o.photo??null);
  return state;
 }
 async function inspectOffers(page,store,offers,login){
@@ -162,7 +164,7 @@ function recordClaim(store,o,r){tasks.line('task.result',{title:o.title,state:r.
   }
   db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e}
- operation(store,r.state,r.detail||'');
+ cycleSummary?.claim(store,o.id,r.state);operation(store,r.state,r.detail||'');
  log(r.state==='claimed'?'claimed':r.state==='owned'?'owned':'claim',STORE_NAMES[store]+' · '+o.title+' · '+r.state+(r.detail?' — '+r.detail:''));
 }
 async function runClaims(page,store,offers){
@@ -184,14 +186,14 @@ async function epicDiscovery(){
  if(!r.ok)throw Error('HTTP '+r.status);const body=await r.json();if(!Array.isArray(body?.data?.Catalog?.searchStore?.elements))throw Error('Risposta Epic non riconosciuta');
  return epicOffers(body);
 }
-function beginScan(doClaims=true){if(busy||shuttingDown||remote||starting||stopping)return null;const id=tasks.start(doClaims?'claim':'scan');busy=true;void scan(doClaims).catch(()=>{tasks.line('Errore',{},'error');tasks.finish(true);busy=false});return id}
-async function scan(doClaims=true){
- const config=configuration();tasks.line('task.start');
+function beginScan(doClaims=true,scheduled=false){if(busy||shuttingDown||remote||starting||stopping)return null;const id=tasks.start(doClaims?'claim':'scan');busy=true;void scan(doClaims,scheduled,id).catch(()=>{tasks.line('Errore',{},'error');tasks.finish(true);busy=false});return id}
+async function scan(doClaims=true,scheduled=false,id=null){
+ const config=configuration();cycleSummary=scheduled?createSummary():null;tasks.line('task.start');
  try{
   for(const store of Object.keys(config)){
    if(shuttingDown)break;
    if(!config[store].enabled)continue;
-   stage='Controllo '+STORE_NAMES[store];tasks.line('task.store',{store:STORE_NAMES[store]});
+   cycleSummary?.start(store);stage='Controllo '+STORE_NAMES[store];tasks.line('task.store',{store:STORE_NAMES[store]});
    try{
     if(store==='epic'){
      const offers=saveOffers(store,await epicDiscovery());
@@ -219,11 +221,11 @@ async function scan(doClaims=true){
    }catch(e){if(store==='epic'){for(const o of db.prepare("SELECT * FROM store_offers WHERE store='epic'").all())recordObservation(store,o,{state:'unknown'})}const detail=String(e?.message||'Errore store').replace(/https?:\/\/\S+/g,'[URL]').slice(0,180);setHealth(store,'error',detail);noticeIssue(store,'error',detail);log('error',STORE_NAMES[store]+': '+detail)}
    void flushNotifications();
   }
- }catch(e){tasks.line('Errore',{},'error');throw e}finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';tasks.line('task.end');tasks.finish();void flushNotifications()}
+ }catch(e){tasks.line('Errore',{},'error');throw e}finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';tasks.line('task.end');tasks.finish();const summary=cycleSummary;cycleSummary=null;if(summary&&id){try{const s=telegram();if(s.enabled&&s.summary){const task=tasks.get(id);const next=Number(get('lastScan','0'))+Number(get('frequency','6'))*3600000;enqueue('summary:'+id,'summary',summaryMessage(summary.snapshot(),task,next,s.language));}}catch{log('error','Telegram: summary generation failed')}}void flushNotifications()}
 }
-const status=()=>({version:'0.2.6',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.7',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
-const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0'))>=Number(get('frequency','6'))*3600000)beginScan()},30000);
+const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0')) >=Number(get('frequency','6'))*3600000)beginScan(true,true)},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
 function sameOrigin(req){try{return new URL(req.headers.origin).host===req.headers.host}catch{return false}}
 const server=http.createServer(async(req,res)=>{

@@ -149,5 +149,15 @@
   "task.connection": "État final non vérifié",
   "task.remote.open": "Démarrage de la session distante…",
   "task.remote.ready": "Session lancée. Ouvrez noVNC pour vous connecter.",
-  "task.remote.failed": "Session distante indisponible"
+  "task.remote.failed": "Session distante indisponible",
+  "Riepilogo automatico": "Automatische Zusammenfassung",
+  "summary.title": "Récapitulatif automatique",
+  "summary.unavailable": "Offres non vérifiées",
+  "summary.new": "Nouveau :",
+  "summary.empty": "Aucune boutique activée",
+  "summary.total": "Total de l’opération",
+  "summary.claims": "Nouvelles récupérations",
+  "summary.codes": "Nouveaux codes",
+  "summary.duration": "Durée",
+  "summary.next": "Prochaine vérification prévue"
 }

@@ -39,3 +39,6 @@ Fix missing-date translator shadowing. Manual scans and claims expose a task ID 
 
 ## 0.2.6
 Allow HTTPS offer links for IndieGala, regional Prime Gaming / Luna and Legacy Games domains in the dashboard. Retain the exact hostname allowlist and reject embedded credentials.
+
+## 0.2.7
+Independent Telegram summary enabled by default for scheduled cycles only, including zero-offer cycles. Counts derive from per-cycle observations and claim outcomes, not historical totals. Summaries use the persistent outbox and configured language. Next scan time is an estimate based on completion and current interval. Interrupted processes cannot produce a completed-cycle report. No Compose changes.

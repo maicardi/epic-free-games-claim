@@ -149,5 +149,15 @@
   "task.connection": "Endstatus nicht geprüft",
   "task.remote.open": "Remote-Sitzung wird gestartet…",
   "task.remote.ready": "Sitzung gestartet. noVNC zur Anmeldung öffnen.",
-  "task.remote.failed": "Remote-Sitzung nicht verfügbar"
+  "task.remote.failed": "Remote-Sitzung nicht verfügbar",
+  "Riepilogo automatico": "Resumen automático",
+  "summary.title": "Automatische Zusammenfassung",
+  "summary.unavailable": "Angebote nicht geprüft",
+  "summary.new": "Neu:",
+  "summary.empty": "Keine Shops aktiviert",
+  "summary.total": "Gesamtergebnis",
+  "summary.claims": "Neue Einlösungen",
+  "summary.codes": "Neue Codes",
+  "summary.duration": "Dauer",
+  "summary.next": "Nächste geplante Prüfung"
 }
