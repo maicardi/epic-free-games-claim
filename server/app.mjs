@@ -52,7 +52,20 @@ async function waitExit(p,ms){if(exited(p))return true;return new Promise(resolv
 async function terminate(p){if(exited(p))return;p.kill('SIGTERM');if(!await waitExit(p,4000)){p.kill('SIGKILL');await waitExit(p,2000)}}
 async function gracefulBrowserClose(p,profile,auto){
  if(exited(p))return;
- if(!auto){await terminate(p);return;}
+ if(!auto){
+  // Request the normal Chromium Quit action through the local X display.
+  try{
+   const quit=spawn('xdotool',['key','--clearmodifiers','ctrl+shift+q'],{stdio:'ignore'});
+   quit.on('error',()=>{});
+   if(await waitExit(p,15000)){log('browser','Manual Chromium exited normally');return}
+  }catch{}
+  log('warning','Manual Chromium GUI quit unavailable; sending SIGTERM');
+  if(!exited(p))p.kill('SIGTERM');
+  if(await waitExit(p,15000)){log('browser','Manual Chromium exited after SIGTERM');return}
+  log('warning','Manual Chromium forced shutdown');
+  if(!exited(p))p.kill('SIGKILL');
+  await waitExit(p,2000);return;
+ }
  try{
   const [port,path]=readFileSync(profile+'/DevToolsActivePort','utf8').trim().split('\n');
   if(!/^\d+$/.test(port)||Number(port)>65535||!/^\/devtools\/browser\/[a-f0-9-]+$/i.test(path))throw Error('CDP not available');
@@ -230,7 +243,7 @@ async function scan(doClaims=true,scheduled=false,id=null){
   }
  }catch(e){tasks.line('Errore',{},'error');throw e}finally{set('lastScan',Date.now());busy=false;stage='Controllo completato';tasks.line('task.end');tasks.finish();const summary=cycleSummary;cycleSummary=null;if(summary&&id){try{const s=telegram();if(s.enabled&&s.summary){const task=tasks.get(id);const next=Number(get('lastScan','0'))+Number(get('frequency','6'))*3600000;enqueue('summary:'+id,'summary',summaryMessage(summary.snapshot(),task,next,s.language));}}catch{log('error','Telegram: summary generation failed')}}void flushNotifications()}
 }
-const status=()=>({version:'0.2.10',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
+const status=()=>({version:'0.2.11',taskId:tasks.current(),stores:Object.keys(stores),remote,busy,automation,stage,frequency:Number(get('frequency','6')),lastScan:Number(get('lastScan','0')),config:configuration(),offers:db.prepare("SELECT o.*,c.state,c.detail FROM store_offers o LEFT JOIN claim_states c ON c.store=o.store AND c.offer_id=o.id ORDER BY o.store,o.title").all(),health:db.prepare('SELECT * FROM store_health').all(),operations:db.prepare('SELECT * FROM store_operations').all(),sessions:db.prepare('SELECT * FROM session_health').all(),telegramEnabled:telegram().enabled,codes:db.prepare('SELECT id,title,platform,state,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 100').all(),history:db.prepare('SELECT * FROM claim_history ORDER BY confirmed_at DESC LIMIT 100').all(),events:db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 50').all()});
 const notifyTimer=setInterval(()=>void flushNotifications(),60000);
 const timer=setInterval(()=>{if(Date.now()-Number(get('lastScan','0')) >=Number(get('frequency','6'))*3600000)beginScan(true,true)},30000);
 const json=(res,x,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};

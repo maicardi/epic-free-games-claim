@@ -53,3 +53,8 @@ Per-store browser profile reset with explicit confirmation, authenticated same-o
 ## 0.2.10
 
 Manual noVNC sessions run without CDP or Playwright. Closing a manual session terminates Chromium before the display and marks authentication unverified; use the explicit Verify action. Automatic sessions retain loopback CDP and existing security-challenge stop behavior. No Compose changes.
+
+
+## 0.2.11
+
+Manual browser shutdown requests Chromium Quit through the local X display, waits up to 15 seconds, then uses SIGTERM with another 15-second grace period before forced termination. Logs distinguish shutdown outcomes. Existing profiles and security challenge handling are unchanged. No Compose changes. Session persistence still requires live validation.
